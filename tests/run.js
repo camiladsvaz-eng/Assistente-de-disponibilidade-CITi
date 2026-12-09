@@ -22,7 +22,7 @@ const calc = await import('../public/shared/calc.js');
 const wc = calc.weekCalc(r2acts(await reg.get('/api/member/state')), calc.weekStart(calc.todayISO()), {});
 function r2acts(x) { return x.j.agenda.activities; }
 t('C1/6.4 sobreposição não distorce (união): ocupado = 4h+4h = 8h', Math.abs(wc.occupied - 8) < 1e-9, wc.occupied);
-t('6.1 capacidade = 75% do livre; descanso = 25% proporcional às horas CITi', Math.abs(wc.capacityRaw - wc.free * 0.75) < 1e-9 && Math.abs(wc.rest - wc.citi / 3) < 1e-9);
+t('6.1 capacidade = 75% do livre; descanso = 25% das horas CITi reservadas', Math.abs(wc.capacityRaw - wc.free * 0.75) < 1e-9 && Math.abs(wc.rest - wc.citiRaw * 0.25) < 1e-9);
 t('6.1 exemplo 27h → 20,25h/6,75h', Math.abs(27 * 0.75 - 20.25) < 1e-9);
 r = await reg.put('/api/agenda', { version: 1, activities: [{ day: 9, start: 480, end: 720, title: 'x', category: 'aula' }] }); t('validação backend rejeita dia inválido', r.s === 400);
 r = await reg.put('/api/agenda', { version: 0, activities: [] }); t('conflito de versão detectado', r.j.conflict === true);

@@ -159,13 +159,13 @@ export function weekCalc(acts0, wk, ctx = {}) {
   }
   const total = (perDay.filter((d) => d.work).length * winLen) / 60, occupied = occ / 60, free = total - occupied;
   const capacityRaw = free * cfg.citiPct;
-  const citiBooked = bookedMin / 60, citiRaw = citiBooked, rest = (citiBooked * (1 - cfg.citiPct)) / cfg.citiPct;
+  const citiBooked = bookedMin / 60, citiRaw = citiBooked, rest = citiBooked * (1 - cfg.citiPct), core = citiBooked * cfg.citiPct;
   const we = addDays(wk, 6);
   const impact = (ctx.incidents || []).filter((x) => x.start_date <= we && x.end_date >= wk).reduce((t, x) => t + (+x.impact_hours || 0), 0);
   const citi = Math.max(0, citiRaw - impact), capacity = Math.max(0, capacityRaw - impact);
   const exam = ctx.exam || null;
   const goal = exam ? cfg.minExam : cfg.minRegular;
-  return { week: wk, total, occupied, free, citiRaw, citi, rest, capacityRaw, capacity, fits: citiBooked <= capacityRaw + 1e-9, over: Math.max(0, citiBooked - capacityRaw), impact, exam, goal, meets: citi + 1e-9 >= goal, gap: Math.max(0, goal - citi), perDay, holidays: perDay.filter((d) => d.hol), byCat, registered: regAll / 60, outside: Math.max(0, regAll / 60 - occupied), citiBooked };
+  return { week: wk, total, occupied, free, citiRaw, citi, rest, capacityRaw, capacity, core, fits: citiBooked <= free + 1e-9, over: Math.max(0, citiBooked - free), impact, exam, goal, meets: citi + 1e-9 >= goal, gap: Math.max(0, goal - citi), perDay, holidays: perDay.filter((d) => d.hol), byCat, registered: regAll / 60, outside: Math.max(0, regAll / 60 - occupied), citiBooked };
 }
 
 /** Provas cadastradas pelo membro viram compromissos (somente leitura) na semana em que ocorrem. */
