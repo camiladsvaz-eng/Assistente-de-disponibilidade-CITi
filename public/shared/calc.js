@@ -148,23 +148,24 @@ export function weekCalc(acts0, wk, ctx = {}) {
   const cfg = { ...DEFAULTS, ...(ctx.cfg || {}) }; const days = cfg.days || DEFAULTS.days;
   const acts = ctx.extra?.length ? acts0.concat(ctx.extra) : acts0;
   const winLen = cfg.winEnd - cfg.winStart;
-  let occ = 0, regAll = 0; const perDay = []; const byCat = {};
+  let occ = 0, regAll = 0, bookedMin = 0; const perDay = []; const byCat = {};
   for (let i = 0; i < 7; i++) {
-    const date = addDays(wk, i), hol = ctx.holidays?.[date] || null, off = isOff(hol), work = days.includes(i);
+    const date = addDays(wk, i), hol = ctx.holidays?.[date] || null, off = isOff(hol), work = days.includes(i) && !off;
     const raw = merge(dayIntervals(acts, i, off)); regAll += sum(raw);
     const m = work ? sum(clip(raw, cfg.winStart, cfg.winEnd)) : 0; occ += m;
+    if (work) bookedMin += sum(clip(merge(dayIntervals(acts0.filter((a) => a.category === 'citi'), i, off, { all: true })), cfg.winStart, cfg.winEnd));
     if (work) for (const c of Object.keys(CATS)) { if (!CATS[c].counts) continue; const mc = sum(clip(merge(dayIntervals(acts.filter((a) => a.category === c), i, off)), cfg.winStart, cfg.winEnd)); if (mc) byCat[c] = (byCat[c] || 0) + mc / 60; }
     perDay.push({ date, day: i, work, occupied: m / 60, free: work ? (winLen - m) / 60 : 0, hol });
   }
-  const total = (days.length * winLen) / 60, occupied = occ / 60, free = total - occupied;
-  const citiRaw = free * cfg.citiPct, rest = free * (1 - cfg.citiPct);
+  const total = (perDay.filter((d) => d.work).length * winLen) / 60, occupied = occ / 60, free = total - occupied;
+  const capacityRaw = free * cfg.citiPct;
+  const citiBooked = bookedMin / 60, citiRaw = citiBooked, rest = (citiBooked * (1 - cfg.citiPct)) / cfg.citiPct;
   const we = addDays(wk, 6);
   const impact = (ctx.incidents || []).filter((x) => x.start_date <= we && x.end_date >= wk).reduce((t, x) => t + (+x.impact_hours || 0), 0);
-  const citi = Math.max(0, citiRaw - impact);
+  const citi = Math.max(0, citiRaw - impact), capacity = Math.max(0, capacityRaw - impact);
   const exam = ctx.exam || null;
   const goal = exam ? cfg.minExam : cfg.minRegular;
-  const citiBooked = acts0.filter((a) => a.category === 'citi').reduce((t, a) => t + (a.end - a.start) / 60, 0);
-  return { week: wk, total, occupied, free, citiRaw, citi, rest, impact, exam, goal, meets: citi + 1e-9 >= goal, gap: Math.max(0, goal - citi), perDay, holidays: perDay.filter((d) => d.hol), byCat, registered: regAll / 60, outside: Math.max(0, regAll / 60 - occupied), citiBooked };
+  return { week: wk, total, occupied, free, citiRaw, citi, rest, capacityRaw, capacity, fits: citiBooked <= capacityRaw + 1e-9, over: Math.max(0, citiBooked - capacityRaw), impact, exam, goal, meets: citi + 1e-9 >= goal, gap: Math.max(0, goal - citi), perDay, holidays: perDay.filter((d) => d.hol), byCat, registered: regAll / 60, outside: Math.max(0, regAll / 60 - occupied), citiBooked };
 }
 
 /** Provas cadastradas pelo membro viram compromissos (somente leitura) na semana em que ocorrem. */
@@ -261,8 +262,8 @@ export function recommend(acts, ctx = {}) {
     }
   }
   const wc = ctx.week;
-  if (wc && wc.citi - acts.filter((a) => a.category === 'citi').reduce((t, a) => t + (a.end - a.start) / 60, 0) >= 3) {
-    const plan = planBlocks(acts, cfg, ctx.prefs, Math.min(wc.goal, wc.citi), {}, null);
+  if (wc && wc.capacity - acts.filter((a) => a.category === 'citi').reduce((t, a) => t + (a.end - a.start) / 60, 0) >= 3) {
+    const plan = planBlocks(acts, cfg, ctx.prefs, Math.min(wc.goal, wc.capacity), {}, null);
     plan.blocks.slice(0, 2).forEach((b, i) => out.push({ id: `cb-${i}`, title: `Reservar ${DAYS[b.day]}, ${fmtTH(b.start)} às ${fmtTH(b.end)}, para o CITi`, why: `Janela livre de ${fmtH((b.end - b.start) / 60)}h${loads[b.day].heavy ? '' : ' em um dia sem sobrecarga'}, no período que você prefere.`, op: { type: 'add', act: { day: b.day, start: b.start, end: b.end, title: 'Bloco CITi', category: 'citi' } } }));
   }
   const ck = ctx.lastCheckin;

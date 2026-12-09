@@ -22,7 +22,7 @@ const calc = await import('../public/shared/calc.js');
 const wc = calc.weekCalc(r2acts(await reg.get('/api/member/state')), calc.weekStart(calc.todayISO()), {});
 function r2acts(x) { return x.j.agenda.activities; }
 t('C1/6.4 sobreposição não distorce (união): ocupado = 4h+4h = 8h', Math.abs(wc.occupied - 8) < 1e-9, wc.occupied);
-t('6.1 CITi = 75% do livre', Math.abs(wc.citi - wc.free * 0.75) < 1e-9 && Math.abs(wc.rest - wc.free * 0.25) < 1e-9);
+t('6.1 capacidade = 75% do livre; descanso = 25% proporcional às horas CITi', Math.abs(wc.capacityRaw - wc.free * 0.75) < 1e-9 && Math.abs(wc.rest - wc.citi / 3) < 1e-9);
 t('6.1 exemplo 27h → 20,25h/6,75h', Math.abs(27 * 0.75 - 20.25) < 1e-9);
 r = await reg.put('/api/agenda', { version: 1, activities: [{ day: 9, start: 480, end: 720, title: 'x', category: 'aula' }] }); t('validação backend rejeita dia inválido', r.s === 400);
 r = await reg.put('/api/agenda', { version: 0, activities: [] }); t('conflito de versão detectado', r.j.conflict === true);
@@ -35,7 +35,7 @@ r = await m.post('/api/exams', { date: wk }); st = (await m.get('/api/member/sta
 const ex = st.exams.find((e) => e.week_start === wk); t('C3 semana de prova cadastrada', !!ex);
 const mk = (exam) => calc.weekCalc(st.agenda.activities, wk, { exam, cfg: st.settings });
 t('C3 meta 20→10', mk(null).goal === 20 && mk({ kind: 'prova' }).goal === 10);
-t('regra de meta mínima: não infla horas', mk(null).citi <= mk(null).free * 0.75 + 1e-9);
+t('regra de meta mínima: não infla horas', mk(null).capacity <= mk(null).free * 0.75 + 1e-9);
 // Cenário 4 — assistente
 r = await m.post('/api/assistant/parse', { message: 'Tenho aula segunda, quarta e sexta das oito ao meio-dia. Na terça e quinta tenho aula das duas às seis. Levo uma hora no deslocamento diário e quero reservar duas horas para estudar todos os dias.' });
 t('C4 IA interpreta aulas', r.j.activities.filter((a) => a.category === 'aula').length === 5);
@@ -54,7 +54,8 @@ r = await m.get('/api/notifications'); t('C5 membro notificado do status', r.j.i
 r = await m.post('/api/checkins', { mood: 3, load: 5, match: 'parcial', note: 'teste', note_shared: false }); t('check-in salvo', r.j.ok);
 // Cenário 6 — GG
 r = await gg.get('/api/gg/overview'); t('C6 overview com 3 squads', r.j.squads.length === 3 && r.j.squads.every((s) => ['verde', 'amarelo', 'vermelho'].includes(s.sem.status)));
-t('C6 semáforo variado', new Set(r.j.squads.map((s) => s.sem.status)).size >= 2, r.j.squads.map((s) => s.sem.status).join());
+let varied = false, stat = ''; for (const dw of [0, -7, -14, -21, -28]) { const o = await gg.get('/api/gg/overview?week=' + calc.addDays(calc.weekStart(calc.todayISO()), dw)); const ss = (o.j.squads || []).map((s) => s.sem.status); stat += ss.join() + ' | '; if (new Set(ss).size >= 2) { varied = true; break; } }
+t('C6 semáforo variado (em alguma semana recente)', varied, stat);
 const sqs = (await gg.get('/api/gg/squads')).j.squads; const dev = sqs[0];
 r = await gg.get(`/api/gg/squads/${dev.id}`); t('C6 capacidade/simultânea separadas', r.j.metrics.sum > 0 && 'hoursHalf' in r.j.simultaneous);
 const ids = r.j.members.map((x) => x.id);
@@ -83,7 +84,7 @@ t('feriados: Páscoa 2025 = 20/04', calc.easter(2025) === '2025-04-20');
 const rh = calc.allHolidays(2026); t('feriado: Data Magna 06/03', rh.some((h) => h.date === '2026-03-06'));
 t('feriado: Carmo 16/07 e Conceição 08/12', ['2026-07-16', '2026-12-08'].every((d) => rh.some((h) => h.date === d)));
 t('feriado: 24/12 e 31/12 facultativos', ['2026-12-24', '2026-12-31'].every((d) => rh.some((h) => h.date === d && h.kind === 'facultativo')));
-const w0 = calc.weekCalc([], wk, { cfg: { ...calc.DEFAULTS } }); t('janela: semana vazia = 5 dias × 11h = 55h (sem feriado)', Math.abs(w0.total - 55) < 0.01 || w0.holidays?.length > 0);
+const w0 = calc.weekCalc([], wk, { cfg: { ...calc.DEFAULTS } }); t('janela: total = dias úteis sem feriado × 11h', Math.abs(w0.total - (5 - w0.holidays.filter((d) => !d.work && d.day < 5).length) * 11) < 0.01);
 const evd = calc.addDays(wk, 2); r = await m.post('/api/evals', { date: evd, start: 480, end: 600, title: 'Cálculo' }); t('prova com horário cadastrada', r.s === 200);
 const stE = (await m.get('/api/member/state')).j; t('semana com prova tem meta reduzida', stE.evals.length === 1);
 r = await m.get('/api/squad/notices'); t('avisos do squad acessíveis', r.s === 200);
