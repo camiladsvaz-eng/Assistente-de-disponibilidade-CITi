@@ -288,14 +288,17 @@ const agenda = page((root) => {
   const calendarCards = () => {
     const ics = h('input', { type: 'file', class: 'inp', accept: '.ics,text/calendar' }); const g = h('div', { class: 'col' });
     const done = () => { tab = 'grade'; drawTabs(); draw(); };
-    body.append(h('div', { class: 'grid g2', style: { marginTop: '16px' } },
-      h('div', { class: 'card col' }, h('h3', null, 'Calendário (.ics): Google Agenda, Outlook, Apple'), h('p', { class: 'mu sm' }, 'Exporte sua agenda para o calendário que você usa, ou importe eventos de um arquivo .ics (no Google Agenda: Configurações → Importar e exportar → Exportar). Você confere tudo antes de adicionar.'),
-        h('div', null, h('button', { class: 'btn', onClick: () => { if (!store.acts.length) return toast('Sua agenda está vazia.', 'err'); const a = h('a', { href: URL.createObjectURL(new Blob([exportICS(store.acts, store.week)], { type: 'text/calendar' })), download: 'agenda-citi.ics' }); document.body.append(a); a.click(); a.remove(); toast('Arquivo .ics gerado. Importe-o no seu calendário.'); } }, 'Exportar minha agenda (.ics)')),
-        ics, h('div', null, h('button', { class: 'btn pri', onClick: async () => { const f = ics.files[0]; if (!f) return toast('Escolha um arquivo .ics.', 'err'); const r = parseICS(await f.text(), store.week); if (!r.rows.length) return toast('Nenhum evento aproveitável neste arquivo. ' + (r.errors[0] || ''), 'wa'); if (r.errors.length) toast(r.errors[0], 'wa'); reviewModal(r.rows, 'arquivo .ics', done); } }, 'Importar .ics'))),
-      h('div', { class: 'card col' }, h('h3', null, 'Google Agenda (conexão direta)'), g)));
+    const gcard = h('div', { class: 'card col' }, h('h3', null, 'Google Agenda (conexão direta)'), g); gcard.hidden = true;
+    body.append(h('div', { class: 'col', style: { marginTop: '16px' } },
+      h('div', { class: 'card col' }, h('h3', null, 'Calendário (.ics): Google Agenda, Outlook, Apple'), h('p', { class: 'mu sm' }, 'Leve sua agenda para o calendário que você usa, ou traga eventos de lá. Você confere tudo antes de adicionar.'),
+        h('div', { class: 'grid g2' },
+          h('div', { class: 'col' }, h('b', { class: 'sm' }, 'Exportar'), h('p', { class: 'xs mu' }, 'Gera um arquivo .ics com a sua semana-modelo (repete toda semana).'), h('div', null, h('button', { class: 'btn', onClick: () => { if (!store.acts.length) return toast('Sua agenda está vazia.', 'err'); const a = h('a', { href: URL.createObjectURL(new Blob([exportICS(store.acts, store.week)], { type: 'text/calendar' })), download: 'agenda-citi.ics' }); document.body.append(a); a.click(); a.remove(); toast('Arquivo .ics gerado. Importe-o no seu calendário.'); } }, 'Exportar minha agenda (.ics)'))),
+          h('div', { class: 'col' }, h('b', { class: 'sm' }, 'Importar'), h('p', { class: 'xs mu' }, 'No Google Agenda: Configurações → Importar e exportar → Exportar. Depois escolha o arquivo aqui.'), ics, h('div', null, h('button', { class: 'btn pri', onClick: async () => { const f = ics.files[0]; if (!f) return toast('Escolha um arquivo .ics.', 'err'); const r = parseICS(await f.text(), store.week); if (!r.rows.length) return toast('Nenhum evento aproveitável neste arquivo. ' + (r.errors[0] || ''), 'wa'); if (r.errors.length) toast(r.errors[0], 'wa'); reviewModal(r.rows, 'arquivo .ics', done); } }, 'Importar .ics'))))),
+      gcard));
     load(g, async () => {
       const st = await GET('/api/google/status');
-      if (!st.configured) return h('div', { class: 'alertbox sm' }, 'A conexão direta ainda não foi ativada neste servidor: quem administra precisa cadastrar as credenciais do Google (GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET). Enquanto isso, use o arquivo .ics ao lado.');
+      if (!st.configured) return h('span');
+      gcard.hidden = false;
       if (!st.connected) return h('div', { class: 'col' }, h('p', { class: 'mu sm' }, 'Conecte sua conta Google (somente leitura) para trazer os eventos da semana exibida. Nada é salvo sem sua conferência.'), h('div', null, h('button', { class: 'btn pri', onClick: async () => { try { location.href = (await GET('/api/google/auth')).url; } catch (e) { toast(e.message, 'err'); } } }, 'Conectar ao Google Agenda')));
       return h('div', { class: 'col' }, h('span', { class: 'pill ok' }, '✓ conectado'), h('div', null, h('button', { class: 'btn pri', onClick: async () => { try { const r = await GET('/api/google/events?week=' + store.week); if (!r.rows.length) return toast('Nenhum evento com horário nessa semana.', 'wa'); reviewModal(r.rows, 'Google Agenda', done); } catch (e) { toast(e.message, 'err'); } } }, 'Importar eventos da semana exibida')));
     });
@@ -320,13 +323,12 @@ const agenda = page((root) => {
     },
     importar() { drawers.importarBase(); calendarCards(); },
     importarBase() {
-      const ta = h('textarea', { placeholder: 'Cole aqui o texto da grade. Uma disciplina por linha, por exemplo:\nCálculo 1 - Seg e Qua 08:00-10:00 - Sala E123\nProgramação  terça 14h às 16h', style: { minHeight: '150px' } });
-      const file = h('input', { type: 'file', class: 'inp', accept: '.pdf,image/png,image/jpeg,image/webp' }); const out = h('div');
+      const ta = h('textarea', { placeholder: 'Cole aqui o texto da grade. Uma disciplina por linha, por exemplo:\nCálculo 1 - Seg e Qua 08:00-10:00 - Sala E123\nProgramação  terça 14h às 16h', style: { minHeight: '220px' } });
+      const out = h('div');
       const go = (r, src) => { if (!r.rows.length) { clear(out).append(h('div', { class: 'alertbox rd sm' }, 'Não foi possível identificar horários. Verifique o formato.', r.errors?.length ? h('ul', { class: 'clean' }, r.errors.slice(0, 5).map((x) => h('li', null, x))) : null)); return; } if (r.errors?.length) toast(`${r.errors.length} linha(s) ignorada(s).`, 'wa'); clear(out); reviewModal(r.rows, src, () => { tab = 'grade'; drawTabs(); draw(); }); };
-      body.append(h('div', { class: 'grid g2' },
-        h('div', { class: 'card col' }, h('h3', null, 'Colar texto (SIGAA, PDF copiado, planilha)'), h('p', { class: 'mu sm' }, 'Funciona sem serviços externos. Você confere tudo antes de adicionar.'), ta, h('div', null, h('button', { class: 'btn pri', onClick: async () => { try { go(await POST('/api/import/text', { text: ta.value }), 'texto colado'); } catch (e) { toast(e.message, 'err'); } } }, 'Interpretar texto'))),
-        h('div', { class: 'card col' }, h('h3', null, 'PDF, imagem ou captura de tela'), h('p', { class: 'mu sm' }, 'Leitura automática (OCR com IA) disponível quando o servidor possui a chave ANTHROPIC_API_KEY. Caso contrário, use a opção ao lado.'), file,
-          h('div', null, h('button', { class: 'btn pri', onClick: async (e) => { const f = file.files[0]; if (!f) return toast('Escolha um arquivo.', 'err'); if (f.size > 6e6) return toast('Arquivo acima de 6 MB.', 'err'); e.target.disabled = true; try { const data = await new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = ko; r.readAsDataURL(f); }); go(await POST('/api/import/file', { mime: f.type, data }), f.name); } catch (x) { clear(out).append(h('div', { class: 'alertbox wa sm' }, x.message)); } e.target.disabled = false; } }, 'Ler arquivo')))), out);
+      body.append(h('div', { class: 'col' },
+        h('div', { class: 'card col' }, h('h3', null, 'Colar texto (SIGAA, PDF copiado, planilha)'), h('p', { class: 'mu sm' }, 'Funciona sem serviços externos. Você confere tudo antes de adicionar.'), ta, h('div', null, h('button', { class: 'btn pri', onClick: async () => { try { go(await POST('/api/import/text', { text: ta.value }), 'texto colado'); } catch (e) { toast(e.message, 'err'); } } }, 'Interpretar texto')))
+      ), out);
     },
     datas() {
       const st = store.st; const yr = +store.week.slice(0, 4); const y = h('select', null, [yr - 1, yr, yr + 1].map((v) => opt(v, v, v === yr))); const list = h('div', { class: 'col' });
