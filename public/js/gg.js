@@ -1,4 +1,4 @@
-import { h, clear, icon, loading, errBox, GET, POST, PUT, PATCH, DEL, toast, modal, confirmDialog, field, opt, load, empty, lineChart, barChart, fmtDT, statusPill, semPill } from './core.js';
+import { time24, h, clear, icon, loading, errBox, GET, POST, PUT, PATCH, DEL, toast, modal, confirmDialog, field, opt, load, empty, lineChart, barChart, fmtDT, statusPill, semPill } from './core.js';
 import * as C from '/shared/calc.js';
 
 export const GG_NAV = [['visao-geral', 'Visão geral', 'home'], ['squads', 'Squads', 'users'], ['disponibilidade', 'Disponibilidade', 'grid'], ['match', 'Match de horários', 'match'], ['checkins', 'Check-ins', 'heart'], ['imprevistos', 'Imprevistos', 'flag'], ['alertas', 'Alertas', 'alert'], ['membros', 'Membros', 'user'], ['configuracoes', 'Configurações', 'gear']];
@@ -206,12 +206,12 @@ async function freeModal(m) {
 const configuracoes = () => {
   const host = h('div'); load(host, async () => {
     const { settings: s } = await GET('/api/gg/settings'); const F = {}; const num = (k, label, hint, step = 1) => { F[k] = h('input', { class: 'inp', type: 'number', step, value: s[k] }); return field(label, F[k], hint); };
-    const win = (k, label) => { F[k] = h('input', { class: 'inp', type: 'time', value: hm(s[k]) }); return field(label, F[k]); };
+    const win = (k, label) => { F[k] = time24(hm(s[k])); return field(label, F[k]); };
     return h('div', { class: 'col' }, h('div', { class: 'alertbox sm' }, 'A divisão 75% CITi / 25% descanso é fixa. Os demais parâmetros são configuráveis e valem para todos os cálculos.'),
       h('div', { class: 'grid g2' }, h('div', { class: 'card col' }, h('h3', null, 'Metas e janela de cálculo'), num('minRegular', 'Meta mínima semanal (horas)'), num('minExam', 'Meta em semanas de prova (horas)'), h('div', { class: 'grid g2' }, win('winStart', 'A janela diária começa às'), win('winEnd', 'e termina às')), h('p', { class: 'xs mu' }, 'Tempo total disponível = 7 dias × janela diária.')),
         h('div', { class: 'card col' }, h('h3', null, 'Semáforo de capacidade'), num('semGreenMeet', '% de integrantes na meta para ser VERDE'), num('semYellowMeet', '% abaixo do qual é VERMELHO'), num('semCoverGreen', 'Cobertura de horas (% da necessidade) para VERDE'), num('semCoverRed', 'Cobertura abaixo da qual é VERMELHO (%)'), num('semDropWarn', 'Queda de capacidade para AMARELO (%)'), num('semDropCrit', 'Queda de capacidade para VERMELHO (%)'), num('semConc', 'Concentração: % das horas nos 3 maiores para alertar')),
         h('div', { class: 'card col' }, h('h3', null, 'Lembretes e alertas'), num('reminderFreqDays', 'Intervalo mínimo entre lembretes do mesmo tipo (dias)'), num('agendaDeadlineDays', 'Prazo para cadastrar a agenda após criar a conta (dias)'), num('outdatedDays', 'Disponibilidade confirmada fica desatualizada após (dias)'), num('riskDrop', 'Queda de capacidade para gerar alerta de risco (%)'))),
-      h('div', null, h('button', { class: 'btn pri', onClick: async () => { const o = {}; for (const k of Object.keys(F)) o[k] = F[k].type === 'time' ? C.toMin(F[k].value) : +F[k].value; try { await PUT('/api/gg/settings', { settings: o }); toast('Configurações salvas. Os cálculos já refletem os novos limites.'); } catch (e) { toast(e.message, 'err'); } } }, 'Salvar configurações'))); });
+      h('div', null, h('button', { class: 'btn pri', onClick: async () => { const o = {}; for (const k of Object.keys(F)) o[k] = F[k].is24 ? C.toMin(F[k].value) : +F[k].value; try { await PUT('/api/gg/settings', { settings: o }); toast('Configurações salvas. Os cálculos já refletem os novos limites.'); } catch (e) { toast(e.message, 'err'); } } }, 'Salvar configurações'))); });
   return h('div', null, head('Administração', 'Configurações'), host);
 };
 

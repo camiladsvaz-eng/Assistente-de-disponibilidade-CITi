@@ -104,6 +104,16 @@ export function barChart(bars, o = {}) {
   bars.forEach((b, i) => { const hh = (b.value / max) * (H - P.t - P.b); const r = sv('rect', { x: P.l + i * bw + bw * 0.18, y: P.t + (H - P.t - P.b) - hh, width: bw * 0.64, height: Math.max(0, hh), rx: 4, fill: b.color || '#42DD7B' }); r.append(sv('title', {}, [document.createTextNode(`${b.label}: ${Math.round(b.value * 10) / 10}${o.unit || ''}`)])); svg.append(r, tx(P.l + i * bw + bw / 2, H - 10, b.label, { 'text-anchor': 'middle' })); });
   return svg;
 }
+/** Campo de hora no formato 24h (00:00–23:59), independente do idioma do navegador. .value => "HH:MM" */
+export function time24(v = '08:00') {
+  const [hh, mm] = v.split(':').map(Number); const w = h('div', { class: 'row', style: { gap: '6px', flexWrap: 'nowrap' }, role: 'group' });
+  const H = h('select', { 'aria-label': 'Hora' }, Array.from({ length: 24 }, (_, i) => h('option', { value: i, selected: i === hh }, String(i).padStart(2, '0'))));
+  const M = h('select', { 'aria-label': 'Minutos' }, Array.from({ length: 12 }, (_, i) => i * 5).concat(mm % 5 ? [mm] : []).sort((a, b) => a - b).map((i) => h('option', { value: i, selected: i === mm }, String(i).padStart(2, '0'))));
+  w.append(H, h('b', null, ':'), M);
+  Object.defineProperty(w, 'value', { get: () => `${String(H.value).padStart(2, '0')}:${String(M.value).padStart(2, '0')}`, set: (x) => { const [a, b] = x.split(':').map(Number); H.value = a; if (![...M.options].some((o) => +o.value === b)) M.append(h('option', { value: b }, String(b).padStart(2, '0'))); M.value = b; w.oninput?.(); } });
+  const fire = () => w.oninput?.(); H.addEventListener('change', fire); M.addEventListener('change', fire); w.is24 = true;
+  return w;
+}
 export const ymd = (d) => d.toISOString().slice(0, 10);
 export const initials = (n) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
 export const fmtDT = (s) => new Date(s).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });

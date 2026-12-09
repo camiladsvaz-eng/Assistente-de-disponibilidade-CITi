@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: simulador-disponibilidade-citi
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: DEMO_MODE
+        value: "true"
+      - key: DB_PATH
+        value: /tmp/citi.db

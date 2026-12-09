@@ -27,8 +27,8 @@ try {
   for (const r of ['inicio', 'agenda', 'disponibilidade', 'planejador', 'checkin', 'notificacoes', 'perfil']) await check('membro ' + r, '#/' + r);
   // interações de agenda
   await goHash('#/agenda'); results.push(['agenda: eventos renderizados', (await ev('document.querySelectorAll(".ev").length')) > 10, '']);
-  await ev(`(()=>{const d=document.querySelector('.dc');const r=d.getBoundingClientRect();d.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:r.left+5,clientY:r.top+100}))})()`); await sleep(400);
-  results.push(['agenda: modal de nova atividade abre', await ev('!!document.querySelector(".modal")'), '']); await ev('(()=>{const m=document.querySelector(".modal");const i=m.querySelector("input.inp");i.value="Teste UI";m.querySelector(".btn.pri").click()})()'); await sleep(1200);
+  await ev(`(()=>{const d=[...document.querySelectorAll('.dc')].at(-1);const r=d.getBoundingClientRect();d.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:r.left+5,clientY:r.top+100}))})()`); await sleep(400);
+  results.push(['agenda: modal de nova atividade abre', await ev('!!document.querySelector(".modal")'), '']); await ev('(()=>{const m=document.querySelector(".modal");const i=m.querySelector("input.inp");i.value="Teste UI";m.querySelector(".btn.pri").click()})()'); await sleep(1200); results.push(['agenda: sem falso conflito em horário livre', !(await ev('document.body.innerText')).includes('conflito de horário') && (await ev('document.querySelectorAll(".ev.conf").length')) === 0, '']);
   const n1 = await ev('document.querySelectorAll(".ev").length'); await ev('document.dispatchEvent(new KeyboardEvent("keydown",{key:"z",ctrlKey:true,bubbles:true}))'); await sleep(500); const n2 = await ev('document.querySelectorAll(".ev").length');
   results.push(['agenda: Ctrl+Z desfaz', n2 === n1 - 1, `${n1}→${n2}`]); await ev('document.dispatchEvent(new KeyboardEvent("keydown",{key:"z",ctrlKey:true,shiftKey:true,bubbles:true}))'); await sleep(500);
   results.push(['agenda: Ctrl+Shift+Z refaz', (await ev('document.querySelectorAll(".ev").length')) === n1, '']); await sleep(1500);

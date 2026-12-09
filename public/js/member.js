@@ -1,4 +1,4 @@
-import { h, clear, icon, GET, POST, PUT, DEL, toast, modal, confirmDialog, field, opt, load, loading, empty, errBox, lineChart, barChart, fmtDT, statusPill } from './core.js';
+import { time24, h, clear, icon, GET, POST, PUT, DEL, toast, modal, confirmDialog, field, opt, load, loading, empty, errBox, lineChart, barChart, fmtDT, statusPill } from './core.js';
 import * as C from '/shared/calc.js';
 
 export const MEMBER_NAV = [['inicio', 'Início', 'home'], ['agenda', 'Minha agenda', 'cal'], ['disponibilidade', 'Disponibilidade', 'pie'], ['planejador', 'Planejador', 'spark'], ['checkin', 'Check-in', 'check'], ['notificacoes', 'Notificações', 'bell'], ['perfil', 'Perfil', 'user']];
@@ -75,7 +75,7 @@ const sel = (s) => document.querySelector(s);
 // =====================================================================
 // Modais de atividade / copiar dia / conferência de importação
 // =====================================================================
-function timeInput(v) { return h('input', { class: 'inp', type: 'time', step: 900, value: C.fmtT(v), required: true }); }
+const timeInput = (v) => time24(C.fmtT(v));
 function daysPicker(selected, single) {
   const w = h('div', { class: 'days' });
   C.DAYS.forEach((d, i) => w.append(h('label', null, h('input', { type: single ? 'radio' : 'checkbox', name: 'dp', value: i, checked: selected.includes(i) }), C.DAYS_SHORT[i])));
@@ -92,8 +92,7 @@ function activityModal(a) {
   const upd = () => { const sm = C.toMin(s.value), em = C.toMin(e.value); note.textContent = em <= sm ? 'Termina após a meia-noite (no dia seguinte).' : `Duração: ${C.fmtH((em - sm) / 60)}h`; }; s.oninput = e.oninput = upd; upd();
   const build = (d) => { const sm = C.toMin(s.value); let em = C.toMin(e.value); if (em <= sm) em += 1440; return { id: undefined, day: d, start: sm, end: em, title: title.value.trim(), category: cat.value, place: place.value.trim() }; };
   const validate = () => { const ds = days.get(); if (!title.value.trim()) return 'Informe um título.'; if (!ds.length) return 'Selecione ao menos um dia.'; if (!s.value || !e.value) return 'Informe os horários.'; if (C.toMin(s.value) === C.toMin(e.value)) return 'Início e fim não podem ser iguais.'; return null; };
-  const checkConf = (list) => { const all = [...store.acts.filter((x) => x.id !== a.id), ...list.map((x, i) => ({ ...x, id: 'n' + i }))]; const bad = C.findConflicts(all); return list.some((_, i) => bad.has('n' + i)); };
-  modal(edit ? 'Editar atividade' : 'Nova atividade', h('div', { class: 'col' }, field('Título', title), h('div', { class: 'grid g2' }, field('Categoria', cat), field('Local', place)), h('div', null, h('label', null, edit ? 'Dias (marque outros dias para também duplicar)' : 'Dias da semana (selecione vários)'), days), h('div', { class: 'grid g2' }, field('Início', s), field('Fim', e)), note, err), {
+    modal(edit ? 'Editar atividade' : 'Nova atividade', h('div', { class: 'col' }, field('Título', title), h('div', { class: 'grid g2' }, field('Categoria', cat), field('Local', place)), h('div', null, h('label', null, edit ? 'Dias (marque outros dias para também duplicar)' : 'Dias da semana (selecione vários)'), days), h('div', { class: 'grid g2' }, field('Início', s), field('Fim', e)), note, err), {
     foot: (close) => [
       edit ? h('button', { class: 'btn dng', onClick: () => { commit('Excluiu atividade', store.acts.filter((x) => x.id !== a.id)); close(); toast('Atividade excluída.', '', { label: 'Desfazer', fn: undo }); } }, icon('trash', 16), 'Excluir') : null,
       edit ? h('button', { class: 'btn', onClick: () => { commit('Duplicou atividade', [...store.acts, { ...a, id: uid(), title: a.title }]); close(); toast('Atividade duplicada.'); } }, icon('copy', 16), 'Duplicar') : null,
@@ -101,9 +100,10 @@ function activityModal(a) {
       h('button', { class: 'btn pri', onClick: () => {
         const v = validate(); if (v) { err.textContent = v; return; }
         const ds = days.get(); const list = ds.map(build);
-        if (edit) { const first = list.find((x) => x.day === a.day) || list[0]; const rest = list.filter((x) => x !== first).map((x) => ({ ...x, id: uid() })); commit('Editou atividade', [...store.acts.map((x) => (x.id === a.id ? { ...first, id: a.id } : x)), ...rest]); }
-        else commit(list.length > 1 ? `Adicionou atividade em ${list.length} dias` : 'Adicionou atividade', [...store.acts, ...list.map((x) => ({ ...x, id: uid() }))]);
-        const conflict = checkConf(list); close(); toast(conflict ? 'Atividade salva, mas há conflito de horário (destacado em vermelho).' : 'Atividade salva.', conflict ? 'wa' : '');
+        let mine;
+        if (edit) { const first = list.find((x) => x.day === a.day) || list[0]; const rest = list.filter((x) => x !== first).map((x) => ({ ...x, id: uid() })); mine = [a.id, ...rest.map((x) => x.id)]; commit('Editou atividade', [...store.acts.map((x) => (x.id === a.id ? { ...first, id: a.id } : x)), ...rest]); }
+        else { const nw = list.map((x) => ({ ...x, id: uid() })); mine = nw.map((x) => x.id); commit(list.length > 1 ? `Adicionou atividade em ${list.length} dias` : 'Adicionou atividade', [...store.acts, ...nw]); }
+        const bad = C.findConflicts(store.acts); const conflict = mine.some((id) => bad.has(id)); close(); toast(conflict ? 'Atividade salva, mas há conflito de horário (destacado em vermelho).' : 'Atividade salva.', conflict ? 'wa' : '');
       } }, 'Salvar')] });
 }
 
