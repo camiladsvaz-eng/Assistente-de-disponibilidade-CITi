@@ -15,18 +15,19 @@ const parse = (s) => { try { return JSON.parse(s); } catch { return []; } };
 export function loadAll() {
   const cfg = (() => { const s = {}; for (const r of q.all('SELECT key,value FROM settings')) s[r.key] = JSON.parse(r.value); return s; })();
   const users = q.all("SELECT id,name,email,squad_id,created_at FROM users WHERE role='MEMBRO' AND active=1 ORDER BY name");
-  const D = { cfgRaw: cfg, users, byId: {}, ag: {}, conf: {}, exams: {}, inc: {}, pdates: {}, lastCk: {}, ck: {} };
-  for (const u of users) { D.byId[u.id] = u; D.exams[u.id] = {}; D.inc[u.id] = []; D.pdates[u.id] = []; D.ck[u.id] = []; }
+  const D = { cfgRaw: cfg, users, byId: {}, ag: {}, conf: {}, exams: {}, evals: {}, inc: {}, pdates: {}, lastCk: {}, ck: {} };
+  for (const u of users) { D.byId[u.id] = u; D.exams[u.id] = {}; D.evals[u.id] = []; D.inc[u.id] = []; D.pdates[u.id] = []; D.ck[u.id] = []; }
   for (const r of q.all('SELECT * FROM agendas')) D.ag[r.user_id] = { acts: parse(r.activities), version: r.version, updated_at: r.updated_at };
   for (const r of q.all('SELECT * FROM confirmations')) D.conf[r.user_id] = { acts: parse(r.activities), citi_hours: r.citi_hours, confirmed_at: r.confirmed_at };
   for (const r of q.all('SELECT user_id,week_start,kind FROM exam_weeks')) if (D.exams[r.user_id]) D.exams[r.user_id][r.week_start] = r.kind;
+  for (const r of q.all('SELECT * FROM evals')) if (D.evals[r.user_id]) { D.evals[r.user_id].push(r); const wk = C.weekStart(r.date); if (!D.exams[r.user_id][wk]) D.exams[r.user_id][wk] = 'prova'; }
   for (const r of q.all('SELECT * FROM incidents')) if (D.inc[r.user_id]) D.inc[r.user_id].push(r);
   for (const r of q.all('SELECT user_id,date,name,kind FROM personal_dates')) if (D.pdates[r.user_id]) D.pdates[r.user_id].push(r);
   for (const r of q.all('SELECT * FROM checkins ORDER BY week_start')) if (D.ck[r.user_id]) { D.ck[r.user_id].push(r); D.lastCk[r.user_id] = r; }
   return D;
 }
 
-export function cfgOf(settings) { return { citiPct: settings.citiPct, minRegular: settings.minRegular, minExam: settings.minExam, winStart: settings.winStart, winEnd: settings.winEnd }; }
+export function cfgOf(settings) { return { citiPct: settings.citiPct, minRegular: settings.minRegular, minExam: settings.minExam, winStart: settings.winStart, winEnd: settings.winEnd, days: settings.workDays }; }
 
 export function base(D, u) {
   const c = D.conf[u.id], a = D.ag[u.id];
@@ -46,7 +47,7 @@ export function statusOf(D, u, settings) {
 export function memberWeek(D, u, wk, settings) {
   const b = base(D, u); if (!b) return null;
   const ex = D.exams[u.id][wk];
-  const w = C.weekCalc(b.acts, wk, { holidays: holidaysFor(wk, D.pdates[u.id]), exam: ex ? { kind: ex } : null, incidents: D.inc[u.id], cfg: cfgOf(settings) });
+  const w = C.weekCalc(b.acts, wk, { holidays: holidaysFor(wk, D.pdates[u.id]), exam: ex ? { kind: ex } : null, incidents: D.inc[u.id], extra: C.evalActs(D.evals[u.id], wk), cfg: cfgOf(settings) });
   w.source = b.source;
   return w;
 }
@@ -62,7 +63,7 @@ export function squadMetrics(D, squadId, wk, settings, withPrev = true) {
   const incidents = mem.reduce((t, u) => t + D.inc[u.id].filter((i) => i.start_date <= we && i.end_date >= wk && i.status !== 'concluido').length, 0);
   const m = { week: wk, members: mem.length, n, noData, sum, avg: n ? sum / n : 0, required, meet, below: n - meet, meetPct: n ? (meet / n) * 100 : 0,
     top3Share: sum ? (top / sum) * 100 : 0, exam: rows.filter((r) => r.w.exam).length, examGoal: settings.minExam, incidents, rows,
-    holidays: rows[0] ? rows[0].w.holidays.filter((h) => h.hol.kind === 'nacional').map((h) => h.hol.name) : [], drop: null };
+    holidays: rows[0] ? rows[0].w.holidays.filter((h) => h.hol.kind !== 'facultativo').map((h) => h.hol.name) : [], examNames: rows.filter((r) => r.w.exam).map((r) => r.u.name), drop: null };
   if (withPrev && n) {
     const prev = [1, 2, 3, 4].map((k) => squadMetrics(D, squadId, C.addDays(wk, -7 * k), settings, false).sum).filter((x) => x > 0);
     if (prev.length) { const avg = prev.reduce((a, b) => a + b, 0) / prev.length; m.drop = Math.max(0, ((avg - sum) / avg) * 100); m.prevAvg = avg; }
@@ -107,7 +108,7 @@ export function heatmap(D, memberIds, settings, wk) {
   const cfg = cfgOf(settings); const nSlots = (cfg.winEnd - cfg.winStart) / 30;
   const grid = Array.from({ length: 7 }, () => Array(nSlots).fill(0)); let total = 0;
   for (const id of memberIds) { const u = D.byId[id]; if (!u) continue; const s = slotsOf(D, u, settings, wk); if (!s) continue; total++; for (let d = 0; d < 7; d++) for (let k = 0; k < nSlots; k++) if (s[d][k]) grid[d][k]++; }
-  return { grid, total, winStart: cfg.winStart, slot: 30 };
+  return { grid, total, winStart: cfg.winStart, slot: 30, days: cfg.days };
 }
 
 /** Alertas de risco: só são gerados quando há indicadores que os sustentem. */
@@ -138,11 +139,11 @@ export function computeAlerts(D, settings, squads) {
         cause: `Os 3 integrantes com mais horas respondem por ${Math.round(m.top3Share)}% do total do squad.`,
         indicators: [`${Math.round(m.top3Share)}% das horas em 3 pessoas`, `${m.n} integrantes com dados`],
         action: 'Evite concentrar entregas críticas nesses integrantes; avalie redistribuir responsabilidades.' });
-      if (m.n >= 3 && m.exam / m.n >= 0.4) out.push({ severity: 'media', label: 'ATENÇÃO', squad: sq.name, squadId: sq.id, week: wk, period,
-        title: `ATENÇÃO: ${m.exam} de ${m.n} integrantes do ${sq.name} estarão em semana de prova (${period}).`,
-        cause: 'Semanas de prova reduzem a meta individual de 20h para 10h.',
+      if (m.exam && k <= 2) out.push({ severity: m.exam / m.n >= 0.4 ? 'media' : 'baixa', label: 'AVISO', squad: sq.name, squadId: sq.id, week: wk, period,
+        title: `AVISO: ${m.exam} de ${m.n} integrantes do ${sq.name} estarão em semana de prova (${period}): ${m.examNames.join(', ')}.`,
+        cause: 'Semanas de prova reduzem a meta individual de 20h para 10h e as provas ocupam horários da semana.',
         indicators: [`Necessidade do squad cai de ${C.fmtH(m.n * settings.minRegular)}h para ${C.fmtH(m.required)}h`, `Capacidade calculada: ${C.fmtH(m.sum)}h`],
-        action: 'Planeje entregas leves para o período e antecipe demandas para a semana anterior.' });
+        action: 'Alivie as demandas desses integrantes no período e redistribua tarefas com antecedência.' });
       if (m.holidays.length && k <= 3) out.push({ severity: 'baixa', label: 'AVISO', squad: sq.name, squadId: sq.id, week: wk, period,
         title: `AVISO: A semana de ${period} tem feriado nacional (${[...new Set(m.holidays)].join(', ')}).`,
         cause: 'Dias úteis reduzidos podem comprometer reuniões e entregas do squad.',

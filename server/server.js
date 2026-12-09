@@ -7,13 +7,22 @@ import { seedDemo } from './seed.js';
 import * as C from '../public/shared/calc.js';
 import { parseRoutine, parseScheduleText } from '../public/shared/nlp.js';
 import * as AN from './analytics.js';
-import { getLibrary } from './library.js';
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../../public');
 const PORT = +process.env.PORT || 3000;
 const DEMO = process.env.DEMO_MODE !== 'false';
 const SECURE = process.env.COOKIE_SECURE === 'true';
-if (!q.get('SELECT 1 x FROM users') && DEMO) { seedDemo(); console.log('Base de demonstração criada.'); }
+// Primeira execução: cria só a conta de administrador de GG (sem dados fictícios).
+// Dados de exemplo apenas para desenvolvimento/testes: SEED_DEMO_DATA=true
+function ensureAdmin() {
+  if (q.get('SELECT 1 x FROM users')) return;
+  if (process.env.SEED_DEMO_DATA === 'true') { seedDemo(); console.log('Base de demonstração (desenvolvimento) criada.'); return; }
+  const email = (process.env.ADMIN_EMAIL || 'gg@citi.demo').toLowerCase(); let pw = process.env.ADMIN_PASSWORD;
+  if (!pw) { if (DEMO) pw = 'Demo@1234'; else { pw = 'Gg' + newToken().slice(0, 10) + '9'; console.log(`[admin] Conta de GG criada: ${email} / senha temporária: ${pw} (troque em Configurações)`); } }
+  q.run('INSERT INTO users(email,name,role,pass_hash,demo,created_at) VALUES(?,?,?,?,?,?)', email, 'Gente e Gestão', 'GG', hashPassword(pw), DEMO && !process.env.ADMIN_PASSWORD ? 1 : 0, now());
+}
+ensureAdmin();
+const origin = (req) => process.env.PUBLIC_URL || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
 
 // ---------- utilidades ----------
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -27,7 +36,7 @@ const jparse = (s, d) => { try { return JSON.parse(s); } catch { return d; } };
 const curWeek = () => C.weekStart(C.todayISO());
 const wkOf = (v) => (C.isISO(v) ? C.weekStart(v) : curWeek());
 const cookies = (req) => Object.fromEntries((req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).filter((x) => x[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
-const TYPES = ['pessoal', 'grade', 'doenca', 'prova', 'compromisso', 'estagio', 'outro'];
+const TYPES = ['pessoal', 'grade', 'doenca', 'prova', 'compromisso', 'outro'];
 
 const attempts = new Map();
 function throttle(key, max = 8, ms = 600000) {
@@ -57,10 +66,7 @@ const routes = [];
 const R = (method, path, role, fn) => routes.push({ method, re: new RegExp('^' + path.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), role, fn });
 
 R('GET', '/api/health', null, () => ({ ok: true }));
-R('GET', '/api/demo', null, () => (DEMO ? { demo: true, accounts: [
-  { role: 'GG', label: 'GG (administração)', email: 'gg@citi.demo', password: 'Demo@1234' },
-  { role: 'MEMBRO', label: 'Membro com agenda cheia', email: 'membro@citi.demo', password: 'Demo@1234' },
-  { role: 'MEMBRO', label: 'Novo membro (agenda vazia)', email: 'novo@citi.demo', password: 'Demo@1234' }] } : { demo: false }));
+R('GET', '/api/demo', null, () => (DEMO && !process.env.ADMIN_PASSWORD ? { demo: true, accounts: [{ role: 'GG', label: 'GG (administração)', email: (process.env.ADMIN_EMAIL || 'gg@citi.demo').toLowerCase(), password: 'Demo@1234' }] } : { demo: false }));
 R('GET', '/api/session', null, ({ user }) => ({ user: user ? userRow(user) : null }));
 R('POST', '/api/login', null, ({ body, req, res }) => {
   const email = str(body.email, 200, 'E-mail').toLowerCase(); const pw = str(body.password, 200, 'Senha');
@@ -105,7 +111,7 @@ R('POST', '/api/reset', null, ({ body }) => {
 });
 
 // ---------- membro ----------
-const pubSettings = (s) => ({ citiPct: s.citiPct, minRegular: s.minRegular, minExam: s.minExam, winStart: s.winStart, winEnd: s.winEnd });
+const pubSettings = (s) => ({ citiPct: s.citiPct, minRegular: s.minRegular, minExam: s.minExam, winStart: s.winStart, winEnd: s.winEnd, days: s.workDays });
 function memberStatus(uid, s) {
   const a = q.get('SELECT * FROM agendas WHERE user_id=?', uid), c = q.get('SELECT * FROM confirmations WHERE user_id=?', uid);
   const acts = a ? jparse(a.activities, []) : [];
@@ -126,6 +132,7 @@ R('GET', '/api/member/state', 'ANY', ({ user }) => {
     confirmation: c ? { confirmed_at: c.confirmed_at, citi_hours: c.citi_hours, week_start: c.week_start } : null,
     status: memberStatus(uid, s),
     exams: q.all('SELECT id,week_start,kind,note FROM exam_weeks WHERE user_id=? ORDER BY week_start', uid),
+    evals: q.all('SELECT id,date,start,end,title FROM evals WHERE user_id=? ORDER BY date,start', uid),
     dates: q.all('SELECT id,date,name,kind FROM personal_dates WHERE user_id=? ORDER BY date', uid),
     incidents: q.all('SELECT id,type,start_date,end_date,impact_hours,note,status,comments,created_at,updated_at FROM incidents WHERE user_id=? ORDER BY created_at DESC', uid).map((i) => ({ ...i, comments: jparse(i.comments, []).map((x) => ({ text: x.text, at: x.at })) })),
     checkins: q.all('SELECT id,week_start,mood,load,match,note,note_shared,calc_hours,created_at FROM checkins WHERE user_id=? ORDER BY week_start DESC', uid),
@@ -156,9 +163,9 @@ R('PUT', '/api/agenda', 'ANY', ({ user, body }) => {
 R('POST', '/api/confirm', 'ANY', ({ user }) => {
   const s = getSettings(); const a = q.get('SELECT activities FROM agendas WHERE user_id=?', user.id); const acts = a ? jparse(a.activities, []) : [];
   if (!acts.length) throw bad('Monte sua agenda antes de confirmar a disponibilidade.');
-  const wk = curWeek(); const ex = q.get('SELECT kind FROM exam_weeks WHERE user_id=? AND week_start=?', user.id, wk);
+  const wk = curWeek(); const evs = q.all('SELECT * FROM evals WHERE user_id=?', user.id); const ex = q.get('SELECT kind FROM exam_weeks WHERE user_id=? AND week_start=?', user.id, wk) || (C.evalActs(evs, wk).length ? { kind: 'prova' } : null);
   const pd = q.all('SELECT date,name,kind FROM personal_dates WHERE user_id=?', user.id);
-  const w = C.weekCalc(acts, wk, { holidays: AN.holidaysFor(wk, pd), exam: ex ? { kind: ex.kind } : null, incidents: q.all('SELECT * FROM incidents WHERE user_id=?', user.id), cfg: AN.cfgOf(s) });
+  const w = C.weekCalc(acts, wk, { holidays: AN.holidaysFor(wk, pd), exam: ex ? { kind: ex.kind } : null, incidents: q.all('SELECT * FROM incidents WHERE user_id=?', user.id), extra: C.evalActs(evs, wk), cfg: AN.cfgOf(s) });
   q.run('INSERT INTO confirmations(user_id,activities,citi_hours,week_start,confirmed_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET activities=excluded.activities,citi_hours=excluded.citi_hours,week_start=excluded.week_start,confirmed_at=excluded.confirmed_at', user.id, JSON.stringify(acts), w.citi, wk, now());
   log(user.id, 'Disponibilidade confirmada', `${C.fmtH(w.citi)}h para o CITi (meta ${w.goal}h)`);
   notify(user.id, 'confirmacao', 'Disponibilidade confirmada', `Você confirmou ${C.fmtH(w.citi)}h para o CITi.${w.meets ? '' : ' Atenção: abaixo da meta mínima.'}`, '#/disponibilidade');
@@ -171,6 +178,29 @@ R('POST', '/api/exams', 'ANY', ({ user, body }) => {
   log(user.id, kind === 'prova' ? 'Semana de prova cadastrada' : 'Período intenso cadastrado', `${n} semana(s)`); return { ok: true, n };
 });
 R('DELETE', '/api/exams/:id', 'ANY', ({ user, params }) => { q.run('DELETE FROM exam_weeks WHERE id=? AND user_id=?', +params.id, user.id); return ok(); });
+R('POST', '/api/evals', 'ANY', ({ user, body }) => {
+  const d = date(body.date, 'Data da prova'); const st = num(body.start, 0, 1439, 'Início'), en = num(body.end, 1, 1440, 'Fim'); if (en <= st) throw bad('O horário final deve ser depois do inicial.');
+  const title = str(body.title, 60, 'Disciplina', false) || 'Prova';
+  const id = Number(q.run('INSERT INTO evals(user_id,date,start,end,title,created_at) VALUES(?,?,?,?,?,?)', user.id, d, Math.round(st), Math.round(en), title, now()).lastInsertRowid);
+  const wk = C.weekStart(d); const s = getSettings();
+  const lead = Math.round((C.parseISO(d) - C.parseISO(C.todayISO())) / 86400000);
+  const mates = user.squad_id ? q.all("SELECT id FROM users WHERE squad_id=? AND id<>? AND active=1 AND role='MEMBRO'", user.squad_id, user.id) : [];
+  const gg = q.all("SELECT id FROM users WHERE role='GG' AND active=1");
+  for (const m of [...mates, ...gg]) notify(m.id, 'prova-colega', `${user.name} terá prova em ${C.fmtDM(d)}`, `Semana de provas: ${C.weekLabel(wk)} (meta de ${s.minExam}h). Considere aliviar as demandas dessa pessoa no período.`, m.id && gg.some((g) => g.id === m.id) ? '#/gg/alertas' : '#/inicio');
+  log(user.id, 'Prova cadastrada', `${d} ${C.fmtT(st)}–${C.fmtT(en)} ${title}`);
+  return { ok: true, id, lead_days: lead, warn: lead < 5 ? 'Esta prova está a menos de 5 dias. O ideal é avisar com pelo menos 5 dias de antecedência para que o squad possa aliviar sua carga.' : null };
+});
+R('DELETE', '/api/evals/:id', 'ANY', ({ user, params }) => { q.run('DELETE FROM evals WHERE id=? AND user_id=?', +params.id, user.id); return ok(); });
+R('GET', '/api/squad/notices', 'ANY', ({ user }) => {
+  if (!user.squad_id) return { items: [] };
+  const today = C.todayISO(); const items = []; const seen = new Set();
+  const rows = [...q.all("SELECT u.id uid,u.name,e.date FROM evals e JOIN users u ON u.id=e.user_id WHERE u.squad_id=? AND u.id<>? AND u.active=1", user.squad_id, user.id).map((r) => ({ uid: r.uid, name: r.name, wk: C.weekStart(r.date), kind: 'prova', date: r.date })),
+    ...q.all("SELECT u.id uid,u.name,x.week_start wk,x.kind FROM exam_weeks x JOIN users u ON u.id=x.user_id WHERE u.squad_id=? AND u.id<>? AND u.active=1", user.squad_id, user.id)];
+  const by = {}; for (const r of rows) { const k = r.uid + r.wk; (by[k] ||= { name: r.name, week_start: r.wk, kind: r.kind, dates: [] }); if (r.date) by[k].dates.push(r.date); }
+  // visível de 7 dias antes (no mínimo 5) até o fim da semana de provas
+  for (const v of Object.values(by)) { const end = C.addDays(v.week_start, 6); if (today >= C.addDays(v.week_start, -7) && today <= end) items.push({ ...v, week_end: end, dates: [...new Set(v.dates)].sort(), starts_in: Math.max(0, Math.round((C.parseISO(v.week_start) - C.parseISO(today)) / 86400000)) }); }
+  return { items: items.sort((a, b) => a.week_start.localeCompare(b.week_start)) };
+});
 R('POST', '/api/dates', 'ANY', ({ user, body }) => {
   const d = date(body.date, 'Data'), name = str(body.name, 60, 'Nome'), kind = ['estadual', 'municipal', 'pessoal'].includes(body.kind) ? body.kind : 'pessoal';
   if (q.get('SELECT 1 x FROM personal_dates WHERE user_id=? AND date=?', user.id, d)) throw bad('Já existe uma data cadastrada neste dia.');
@@ -219,11 +249,10 @@ R('PUT', '/api/me/password', 'ANY', ({ user, body }) => {
 R('POST', '/api/assistant/parse', 'ANY', ({ user, body }) => {
   const msg = str(body.message, 2000, 'Mensagem'); const a = q.get('SELECT activities FROM agendas WHERE user_id=?', user.id);
   const proposal = Array.isArray(body.proposal) ? body.proposal.slice(0, 300).map((x) => ({ id: String(x.id || ''), day: x.day, start: x.start, end: x.end, title: String(x.title || '').slice(0, 80), category: x.category, src: 'ia' })) : [];
-  const r = parseRoutine(msg, { proposal, existing: a ? jparse(a.activities, []) : [], today: C.todayISO() });
+  const r = parseRoutine(msg, { proposal, existing: a ? jparse(a.activities, []) : [], today: C.todayISO(), cfg: AN.cfgOf(getSettings()) });
   r.activities = r.activities.map((x, i) => ({ ...x, id: x.id || `p${Date.now().toString(36)}${i}` }));
   return r;
 });
-R('GET', '/api/library', 'ANY', () => getLibrary());
 R('POST', '/api/import/text', 'ANY', ({ body }) => parseScheduleText(str(body.text, 20000, 'Texto')));
 R('POST', '/api/import/file', 'ANY', async ({ body }) => {
   const key = process.env.ANTHROPIC_API_KEY;
@@ -237,6 +266,67 @@ R('POST', '/api/import/file', 'ANY', async ({ body }) => {
   const j = await r.json(); const txt = (j.content || []).map((c) => c.text || '').join(''); const m = txt.match(/\{[\s\S]*\}/);
   const parsed = jparse(m ? m[0] : '{}', {});
   const rows = (parsed.rows || []).slice(0, 100).map((x) => ({ title: String(x.title || '').slice(0, 80), day: +x.day, start: C.toMin(x.start), end: C.toMin(x.end), place: String(x.place || '').slice(0, 60), category: 'aula' })).filter((x) => x.title && x.day >= 0 && x.day <= 6 && x.end > x.start);
+  return { rows, errors: [] };
+});
+
+// ---------- acesso restrito de GG: convite + primeiro acesso ----------
+R('GET', '/api/invite/:token', null, ({ params }) => {
+  const i = q.get('SELECT * FROM invites WHERE token_hash=?', sha(params.token));
+  if (!i || i.used || i.expires_at < Date.now()) throw bad('Convite inválido ou expirado. Peça um novo convite a quem administra GG.');
+  return { email: i.email };
+});
+R('POST', '/api/invite/accept', null, ({ body, req, res }) => {
+  throttle(`inv|${req.socket.remoteAddress}`, 10);
+  const i = q.get('SELECT * FROM invites WHERE token_hash=?', sha(str(body.token, 200, 'Convite')));
+  if (!i || i.used || i.expires_at < Date.now()) throw bad('Convite inválido ou expirado.');
+  const name = str(body.name, 80, 'Nome'); pwOk(body.password);
+  if (q.get('SELECT 1 x FROM users WHERE email=?', i.email)) throw bad('Este e-mail já possui conta.');
+  const id = tx(() => { const uid2 = Number(q.run('INSERT INTO users(email,name,role,pass_hash,created_at) VALUES(?,?,?,?,?)', i.email, name, 'GG', hashPassword(body.password), now()).lastInsertRowid); q.run('UPDATE invites SET used=1 WHERE token_hash=?', i.token_hash); return uid2; });
+  startSession(res, id, req); return { user: userRow(q.get('SELECT * FROM users WHERE id=?', id)) };
+});
+R('GET', '/api/gg/team', 'GG', () => ({
+  team: q.all("SELECT id,name,email,active,created_at FROM users WHERE role='GG' ORDER BY created_at"),
+  invites: q.all('SELECT token_hash id,email,created_at,expires_at FROM invites WHERE used=0 AND expires_at>? ORDER BY created_at DESC', Date.now()),
+}));
+R('POST', '/api/gg/invites', 'GG', ({ body, user, req }) => {
+  const email = str(body.email, 200, 'E-mail').toLowerCase(); if (!emailOk(email)) throw bad('E-mail inválido.');
+  if (q.get('SELECT 1 x FROM users WHERE email=?', email)) throw bad('Este e-mail já possui conta.');
+  q.run('DELETE FROM invites WHERE email=? AND used=0', email);
+  const t = newToken(); q.run('INSERT INTO invites(token_hash,email,created_by,expires_at,created_at) VALUES(?,?,?,?,?)', sha(t), email, user.id, Date.now() + 7 * 86400000, now());
+  return { ok: true, link: `${origin(req)}/#/convite/${t}`, expires_days: 7 };
+});
+R('DELETE', '/api/gg/invites/:id', 'GG', ({ params }) => { q.run('DELETE FROM invites WHERE token_hash=?', params.id); return ok(); });
+R('PUT', '/api/gg/team/:id', 'GG', ({ params, body, user }) => {
+  const u = q.get("SELECT * FROM users WHERE id=? AND role='GG'", +params.id); if (!u) throw notFound();
+  if (u.id === user.id) throw bad('Você não pode desativar a própria conta.');
+  q.run('UPDATE users SET active=? WHERE id=?', body.active === false ? 0 : 1, u.id); if (body.active === false) q.run('DELETE FROM sessions WHERE user_id=?', u.id); return ok();
+});
+
+// ---------- Google Agenda (opcional: exige GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET) ----------
+const GOOGLE = { id: process.env.GOOGLE_CLIENT_ID, secret: process.env.GOOGLE_CLIENT_SECRET };
+const gStates = new Map(), gTokens = new Map();
+const gRedirect = (req) => `${origin(req)}/api/google/callback`;
+R('GET', '/api/google/status', 'ANY', ({ user }) => ({ configured: !!(GOOGLE.id && GOOGLE.secret), connected: (gTokens.get(user.id)?.exp || 0) > Date.now() }));
+R('GET', '/api/google/auth', 'ANY', ({ user, req }) => {
+  if (!GOOGLE.id || !GOOGLE.secret) throw new HttpError(501, 'A integração com o Google Agenda não está configurada neste servidor (faltam GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET). Use a importação de arquivo .ics.');
+  const st = newToken(); gStates.set(st, { uid: user.id, exp: Date.now() + 600000 });
+  const p = new URLSearchParams({ client_id: GOOGLE.id, redirect_uri: gRedirect(req), response_type: 'code', scope: 'https://www.googleapis.com/auth/calendar.readonly', access_type: 'online', prompt: 'consent', state: st });
+  return { url: 'https://accounts.google.com/o/oauth2/v2/auth?' + p };
+});
+R('GET', '/api/google/callback', null, async ({ req, query }) => {
+  const s = gStates.get(query.state); gStates.delete(query.state);
+  if (!s || s.exp < Date.now() || !query.code) return { __redirect: '/#/agenda' };
+  const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code: query.code, client_id: GOOGLE.id, client_secret: GOOGLE.secret, redirect_uri: gRedirect(req), grant_type: 'authorization_code' }) });
+  if (r.ok) { const j = await r.json(); gTokens.set(s.uid, { token: j.access_token, exp: Date.now() + (j.expires_in - 60) * 1000 }); }
+  return { __redirect: '/#/agenda' };
+});
+R('GET', '/api/google/events', 'ANY', async ({ user, query }) => {
+  const t = gTokens.get(user.id); if (!t || t.exp < Date.now()) throw new HttpError(401, 'Conecte sua conta Google primeiro.');
+  const wk = wkOf(query.week); const p = new URLSearchParams({ timeMin: `${wk}T00:00:00-03:00`, timeMax: `${C.addDays(wk, 7)}T00:00:00-03:00`, singleEvents: 'true', orderBy: 'startTime', maxResults: '100' });
+  const r = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events?' + p, { headers: { authorization: 'Bearer ' + t.token } });
+  if (!r.ok) throw new HttpError(502, 'Não foi possível ler o Google Agenda.');
+  const j = await r.json(); const rows = [];
+  for (const e of j.items || []) { const a = e.start?.dateTime, b = e.end?.dateTime; if (!a || !b) continue; const day = (C.parseISO(a.slice(0, 10)).getUTCDay() + 6) % 7; const sm = C.toMin(a.slice(11, 16)); let em = C.toMin(b.slice(11, 16)); if (b.slice(0, 10) !== a.slice(0, 10)) em = 1440; if (em <= sm) continue; rows.push({ title: String(e.summary || 'Compromisso').slice(0, 80), day, start: sm, end: em, place: String(e.location || '').slice(0, 60), category: 'pessoal' }); }
   return { rows, errors: [] };
 });
 
@@ -410,8 +500,9 @@ const SKEYS = Object.keys(SETTING_DEFAULTS).filter((k) => !['citiPct', 'semester
 R('GET', '/api/gg/settings', 'GG', () => ({ settings: getSettings() }));
 R('PUT', '/api/gg/settings', 'GG', ({ body }) => {
   const b = body.settings || {}; const n = (k, a, c) => { if (k in b) setSetting(k, num(b[k], a, c, k)); };
-  n('minRegular', 1, 80); n('minExam', 1, 80); n('winStart', 0, 1200); n('winEnd', 360, 1440); n('semGreenMeet', 1, 100); n('semYellowMeet', 1, 100); n('semCoverGreen', 10, 300); n('semCoverRed', 10, 300); n('semDropWarn', 1, 100); n('semDropCrit', 1, 100); n('semConc', 20, 100); n('reminderFreqDays', 1, 30); n('agendaDeadlineDays', 0, 60); n('outdatedDays', 7, 365); n('riskDrop', 1, 100);
-  const s = getSettings(); if (s.winEnd - s.winStart < 360) throw bad('A janela diária deve ter ao menos 6 horas.'); if (s.minExam > s.minRegular) throw bad('A meta de semana de prova não pode superar a meta regular.');
+  n('minRegular', 1, 80); n('minExam', 1, 80); n('winStart', 0, 1200); n('winEnd', 360, 1440);
+  if ('workDays' in b) { const d = [...new Set((Array.isArray(b.workDays) ? b.workDays : []).map(Number))].filter((x) => Number.isInteger(x) && x >= 0 && x <= 6).sort(); if (!d.length) throw bad('Selecione ao menos um dia de trabalho.'); setSetting('workDays', d); } n('semGreenMeet', 1, 100); n('semYellowMeet', 1, 100); n('semCoverGreen', 10, 300); n('semCoverRed', 10, 300); n('semDropWarn', 1, 100); n('semDropCrit', 1, 100); n('semConc', 20, 100); n('reminderFreqDays', 1, 30); n('agendaDeadlineDays', 0, 60); n('outdatedDays', 7, 365); n('riskDrop', 1, 100);
+  const s = getSettings(); if (s.winEnd - s.winStart < 180) throw bad('A janela diária deve ter ao menos 3 horas.'); if (s.minExam > s.minRegular) throw bad('A meta de semana de prova não pode superar a meta regular.');
   if (s.semYellowMeet > s.semGreenMeet) throw bad('O limite crítico de metas deve ser menor que o limite saudável.'); if (s.semDropWarn > s.semDropCrit) throw bad('Queda de atenção deve ser menor que a crítica.');
   return { ok: true, settings: s };
 });
@@ -447,6 +538,7 @@ async function api(req, res, url) {
   if (!['GET', 'HEAD'].includes(req.method)) { if (!String(req.headers['content-type'] || '').includes('application/json')) throw new HttpError(415, 'Content-Type deve ser application/json.'); body = await readBody(req); }
   const m = route.re.exec(url.pathname);
   const out = await route.fn({ req, res, user, body, params: m.groups || {}, query: Object.fromEntries(url.searchParams) });
+  if (out && out.__redirect) { res.writeHead(302, { ...SEC, Location: out.__redirect }); return res.end(); }
   sendJson(res, 200, out ?? ok());
 }
 async function serveStatic(req, res, url) {

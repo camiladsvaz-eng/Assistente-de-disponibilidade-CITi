@@ -101,7 +101,7 @@ export function seedDemo() {
     // imprevistos
     const byName = (n) => members.find((m) => q.get('SELECT name FROM users WHERE id=?', m.uid).name === n);
     const inc = [
-      ['Elisa Modelo', 'estagio', 14, 27, 9, 'Início de estágio no período da manhã.', 'enviado'],
+      ['Elisa Modelo', 'compromisso', 14, 27, 9, 'Início de estágio no período da manhã.', 'enviado'],
       ['Diego Demo', 'compromisso', 14, 20, 8, 'Compromisso extraordinário na faculdade.', 'enviado'],
       ['Carla Fictícia', 'grade', 7, 27, 7, 'Mudança de grade acadêmica.', 'visualizado'],
       ['Karina Demo', 'pessoal', 0, 13, 12, 'Imprevisto pessoal (motivo não detalhado).', 'enviado'],

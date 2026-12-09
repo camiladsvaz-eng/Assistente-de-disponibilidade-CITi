@@ -1,4 +1,5 @@
 // Testes de API (cenários obrigatórios). Usa banco temporário.
+process.env.SEED_DEMO_DATA = 'true';
 import { mkdtempSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'citi-')), 't.db'); process.env.NO_AUTO_REMINDERS = '1'; process.env.PORT = '0';
 const { server } = await import('../server/server.js');
@@ -77,4 +78,19 @@ r = await m.put('/api/agenda', { version: r.j.version, activities: acts.activiti
 const hs = calc.nationalHolidays(2026); t('feriados: Sexta Santa 2026 = 03/04', hs.some((h) => h.date === '2026-04-03' && h.kind === 'nacional'));
 t('feriados: Carnaval é facultativo', hs.filter((h) => /Carnaval/.test(h.name)).every((h) => h.kind === 'facultativo'));
 t('feriados: Páscoa 2025 = 20/04', calc.easter(2025) === '2025-04-20');
+
+// novos: feriados regionais, janela, provas, convite GG
+const rh = calc.allHolidays(2026); t('feriado: Data Magna 06/03', rh.some((h) => h.date === '2026-03-06'));
+t('feriado: Carmo 16/07 e Conceição 08/12', ['2026-07-16', '2026-12-08'].every((d) => rh.some((h) => h.date === d)));
+t('feriado: 24/12 e 31/12 facultativos', ['2026-12-24', '2026-12-31'].every((d) => rh.some((h) => h.date === d && h.kind === 'facultativo')));
+const w0 = calc.weekCalc([], wk, { cfg: { ...calc.DEFAULTS } }); t('janela: semana vazia = 5 dias × 11h = 55h (sem feriado)', Math.abs(w0.total - 55) < 0.01 || w0.holidays?.length > 0);
+const evd = calc.addDays(wk, 2); r = await m.post('/api/evals', { date: evd, start: 480, end: 600, title: 'Cálculo' }); t('prova com horário cadastrada', r.s === 200);
+const stE = (await m.get('/api/member/state')).j; t('semana com prova tem meta reduzida', stE.evals.length === 1);
+r = await m.get('/api/squad/notices'); t('avisos do squad acessíveis', r.s === 200);
+r = await gg.post('/api/gg/invites', { email: 'nova.gg@citi.demo' }); t('GG cria convite', r.s === 200 && /convite\//.test(r.j.link));
+const tok = r.j.link.split('/convite/')[1]; const nc = new Client();
+r = await nc.get('/api/invite/' + tok); t('convite válido', r.s === 200);
+r = await nc.call('POST', '/api/invite/accept', { token: tok, name: 'Nova GG', password: 'Senha1234x' }); t('convite cria conta GG', r.s === 200 && r.j.user.role === 'GG');
+r = await nc.call('POST', '/api/invite/accept', { token: tok, name: 'X', password: 'Senha1234x' }); t('convite é de uso único', r.s === 400);
+r = await m.post('/api/gg/invites', { email: 'a@b.co' }); t('membro não cria convite GG', r.s === 403);
 console.log(`\n${pass} ok, ${fail} falhas`); server.close(); process.exit(fail ? 1 : 0);

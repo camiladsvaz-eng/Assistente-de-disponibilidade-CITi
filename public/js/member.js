@@ -1,5 +1,6 @@
 import { time24, h, clear, icon, GET, POST, PUT, DEL, toast, modal, confirmDialog, field, opt, load, loading, empty, errBox, lineChart, barChart, fmtDT, statusPill } from './core.js';
 import * as C from '/shared/calc.js';
+import { exportICS, parseICS } from '/shared/ics.js';
 
 export const MEMBER_NAV = [['inicio', 'Início', 'home'], ['agenda', 'Minha agenda', 'cal'], ['disponibilidade', 'Disponibilidade', 'pie'], ['planejador', 'Planejador', 'spark'], ['checkin', 'Check-in', 'check'], ['notificacoes', 'Notificações', 'bell'], ['perfil', 'Perfil', 'user']];
 
@@ -65,8 +66,8 @@ function redo() { const f = store.future.pop(); if (!f) return; store.past.push(
 
 const ctxFor = (wk, st = store.st) => {
   const personal = st.dates.map((d) => ({ date: d.date, name: d.name, kind: d.kind }));
-  const ex = st.exams.find((e) => e.week_start === wk);
-  return { holidays: C.holidayMap(wk, C.addDays(wk, 6), personal), exam: ex ? { kind: ex.kind } : null, incidents: st.incidents, cfg: st.settings };
+  const extra = C.evalActs(st.evals, wk); const ex = st.exams.find((e) => e.week_start === wk) || (extra.length ? { kind: 'prova' } : null);
+  return { holidays: C.holidayMap(wk, C.addDays(wk, 6), personal), exam: ex ? { kind: ex.kind } : null, incidents: st.incidents, extra, cfg: st.settings };
 };
 const calcWeek = (wk, acts = store.acts) => C.weekCalc(acts, wk, ctxFor(wk));
 const hm = (m) => C.fmtT(m);
@@ -133,7 +134,7 @@ function reviewModal(rows, source, onDone) {
     const tr = { r, inc: h('input', { type: 'checkbox', checked: true, 'aria-label': 'Incluir' }), title: h('input', { class: 'inp', value: r.title, maxlength: 80 }), day: h('select', null, C.DAYS.map((d, i) => opt(i, d, i === r.day))), s: timeInput(r.start), e: timeInput(r.end % 1440), place: h('input', { class: 'inp', value: r.place || '' }), cat: h('select', null, Object.entries(C.CATS).map(([k, v]) => opt(k, v.label, k === (r.category || 'aula')))) };
     return tr;
   });
-  body.append(h('div', { class: 'tw' }, h('table', null, h('thead', null, h('tr', null, ['', 'Título', 'Dia', 'Início', 'Fim', 'Tipo', 'Local'].map((x) => h('th', null, x)))), h('tbody', null, trs.map((t) => h('tr', null, h('td', null, t.inc), h('td', { style: { minWidth: '170px' } }, t.title), h('td', null, t.day), h('td', null, t.s), h('td', null, t.e), h('td', null, t.cat), h('td', { style: { minWidth: '110px' } }, t.place)))))));
+  body.append(h('div', { class: 'tw' }, h('table', null, h('thead', null, h('tr', null, ['', 'Título', 'Dia', 'Início', 'Fim', 'Tipo', 'Local'].map((x) => h('th', null, x)))), h('tbody', null, trs.map((t) => h('tr', null, h('td', null, t.inc), h('td', { style: { minWidth: '170px' } }, t.title), h('td', { style: { minWidth: '130px' } }, t.day), h('td', { style: { minWidth: '150px' } }, t.s), h('td', { style: { minWidth: '150px' } }, t.e), h('td', { style: { minWidth: '140px' } }, t.cat), h('td', { style: { minWidth: '140px' } }, t.place)))))));
   const err = h('div', { class: 'fe' }); body.append(err);
   modal('Conferir antes de adicionar', body, { wide: true, foot: (close) => [h('button', { class: 'btn', onClick: close }, 'Cancelar'), h('button', { class: 'btn pri', onClick: () => {
     const out = []; for (const t of trs) { if (!t.inc.checked) continue; let s = C.toMin(t.s.value), e = C.toMin(t.e.value); if (e <= s) e += 1440; const a = { id: uid(), day: +t.day.value, start: s, end: e, title: t.title.value.trim(), category: t.cat.value, place: t.place.value.trim() }; const v = C.validateActivity(a); if (v) { err.textContent = `${v} (${a.title || 'sem título'})`; return; } out.push(a); }
@@ -148,9 +149,10 @@ function reviewModal(rows, source, onDone) {
 // =====================================================================
 const SNAP = 15;
 function buildGrid(onChange) {
-  const acts = store.acts, wk = store.week; const ctx = ctxFor(wk); const conf = C.findConflicts(acts);
+  const acts = store.acts, wk = store.week; const ctx = ctxFor(wk); const conf = C.findConflicts(acts.concat(C.evalActs(store.st.evals, wk)));
   const segs = []; let spill = false;
-  for (const a of acts) { segs.push({ a, day: a.day, s: a.start, e: Math.min(a.end, 1440), spill: false }); if (a.end > 1440) { spill = true; segs.push({ a, day: (a.day + 1) % 7, s: 0, e: a.end - 1440, spill: true }); } }
+  const evA = C.evalActs(store.st.evals, wk);
+  for (const a of acts.concat(evA)) { segs.push({ a, day: a.day, s: a.start, e: Math.min(a.end, 1440), spill: false }); if (a.end > 1440) { spill = true; segs.push({ a, day: (a.day + 1) % 7, s: 0, e: a.end - 1440, spill: true }); } }
   const minS = Math.min(360, ...segs.map((x) => x.s)); const g0 = Math.floor((spill ? 0 : minS) / 60); const H = (24 - g0) * 60; const top = (m) => m - g0 * 60;
   const wrap = h('div', { class: 'scrollcal' }); const cal = h('div', { class: 'cal', style: { gridTemplateRows: `auto ${H}px` } }); wrap.append(cal);
   cal.append(h('div', { class: 'hd' }, ''));
@@ -165,13 +167,15 @@ function buildGrid(onChange) {
     const date = C.addDays(wk, i), hol = ctx.holidays[date]; const off = hol && hol.kind !== 'facultativo';
     const dc = h('div', { class: `dc ${off ? 'hol' : ''}`, 'data-day': i, role: 'button', 'aria-label': `Adicionar atividade em ${C.DAYS[i]}`, onClick: (e) => { if (e.target !== dc && !e.target.classList.contains('ln')) return; const m = Math.floor((e.offsetY + g0 * 60) / 30) * 30; activityModal({ day: i, start: m, end: m + 60, category: 'aula' }); } });
     for (let hr = g0; hr < 24; hr++) dc.append(h('div', { class: 'ln h', style: { top: `${(hr - g0) * 60}px` } }));
+    { const S = store.st.settings; const shade = (a, b) => b > a && dc.append(h('div', { class: 'offzone', style: { top: `${a - g0 * 60}px`, height: `${b - a}px` }, title: 'Fora do período de cálculo' })); if (!S.days.includes(i)) shade(g0 * 60, 1440); else { shade(g0 * 60, S.winStart); shade(S.winEnd, 1440); } }
     cols.push(dc);
     for (const sg of segs.filter((x) => x.day === i)) {
       const cat = C.CATS[sg.a.category] || C.CATS.outro; const dim = off && cat.academic;
       const el = h('div', { class: `ev ${conf.has(sg.a.id) ? 'conf' : ''} ${dim ? 'dim' : ''}`, tabindex: 0, role: 'button', style: { top: `${top(sg.s)}px`, height: `${Math.max(18, sg.e - sg.s)}px`, background: cat.color }, title: `${sg.a.title} · ${hm(sg.a.start)}–${hm(sg.a.end)}${conf.has(sg.a.id) ? ' · CONFLITO' : ''}${dim ? ' · feriado: não conta como compromisso acadêmico' : ''}`,
         onKeydown: (e) => { if (e.key === 'Enter') activityModal(sg.a); if (e.key === 'Delete') { commit('Excluiu atividade', store.acts.filter((x) => x.id !== sg.a.id)); } } },
         h('b', null, sg.a.title), h('small', null, `${hm(sg.a.start)}–${hm(sg.a.end)}${sg.spill ? ' (continua)' : ''}`), sg.s === sg.a.start || sg.spill ? null : null);
-      if (!sg.spill) { el.append(h('div', { class: 'rz', title: 'Arraste para redimensionar' })); el.addEventListener('pointerdown', (e) => startDrag(e, sg.a, el, cols, g0, onChange)); }
+      if (sg.a.ro) el.addEventListener('click', () => { location.hash = '#/disponibilidade'; });
+      else if (!sg.spill) { el.append(h('div', { class: 'rz', title: 'Arraste para redimensionar' })); el.addEventListener('pointerdown', (e) => startDrag(e, sg.a, el, cols, g0, onChange)); }
       else el.addEventListener('click', () => activityModal(sg.a));
       dc.append(el);
     }
@@ -223,6 +227,7 @@ function availabilityCard(wk = store.week, big = true) {
     h('div', { class: 'row sp' }, h('div', { class: 'eyebrow' }, 'Disponibilidade semanal'), h('span', { class: `pill ${status === 'confirmada' ? 'ok' : 'wa'}` }, status === 'confirmada' ? '✓ confirmada' : status === 'desatualizada' ? 'desatualizada' : status === 'sem_agenda' ? 'sem agenda' : 'rascunho')),
     h('div', { style: { margin: '14px 0 4px' } }, h('span', { class: 'big g-t' }, C.fmtH(w.citi)), h('span', { class: 'big', style: { fontSize: '1.3rem', marginLeft: '8px' } }, ' horas para o CITi')),
     h('div', { class: 'mu' }, `${Math.round(C.DEFAULTS.citiPct * 100)}% CITi | ${100 - Math.round(C.DEFAULTS.citiPct * 100)}% descanso`, w.impact ? ` · −${C.fmtH(w.impact)}h por imprevistos` : ''),
+    h('div', { class: 'sm', style: { marginTop: '6px' } }, h('b', { class: 'g-t' }, `${C.fmtH(w.citiBooked)}h`), ` já reservadas na sua agenda como atividades CITi (meta ${w.goal}h)`),
     h('div', { class: 'bar', style: { margin: '16px 0 6px' }, role: 'img', 'aria-label': `${C.fmtH(w.citi)} horas de ${w.goal} horas de meta` }, h('i', { style: { width: `${pct}%`, background: w.meets ? 'var(--g)' : 'var(--wa)' } })),
     h('div', { class: 'row sp xs mu' }, h('span', null, `Meta mínima: ${w.goal}h${w.exam ? ' (semana de prova)' : ''}`), h('span', null, w.meets ? `+${C.fmtH(w.citi - w.goal)}h acima da meta` : `faltam ${C.fmtH(w.gap)}h`)),
     h('p', { class: 'sm', style: { marginTop: '12px', color: w.meets ? 'var(--g)' : 'var(--wa)' } }, store.acts.length ? (w.meets ? label : C.MIN_MSG) : label));
@@ -239,7 +244,8 @@ const page = (fn) => async (root, params, ctx) => {
 };
 
 // ---------- Início ----------
-const inicio = page((root) => {
+const inicio = page(async (root) => {
+  let notices = []; try { notices = (await GET('/api/squad/notices')).items; } catch { /* sem squad */ }
   const st = store.st, wk = C.weekStart(C.todayISO()); const w = calcWeek(wk); const first = st.me.name.split(' ')[0]; const hr = new Date().getHours();
   const hello = hr < 12 ? 'Bom dia' : hr < 18 ? 'Boa tarde' : 'Boa noite';
   if (!store.acts.length) return h('div', { class: 'col', style: { gap: '20px' } },
@@ -248,23 +254,24 @@ const inicio = page((root) => {
       h('div', { class: 'grid g3' },
         h('a', { class: 'card', href: '#/planejador', style: { textDecoration: 'none', color: 'inherit' } }, icon('spark', 24), h('h3', null, 'Contar para a IA'), h('p', { class: 'mu sm' }, 'Descreva sua rotina por texto ou voz.')),
         h('a', { class: 'card', href: '#/agenda', style: { textDecoration: 'none', color: 'inherit' } }, icon('cal', 24), h('h3', null, 'Montar na grade'), h('p', { class: 'mu sm' }, 'Clique nos horários, copie dias, importe a grade.')),
-        h('a', { class: 'card', href: '#/agenda', style: { textDecoration: 'none', color: 'inherit' } }, icon('book', 24), h('h3', null, 'Modelos do CIn'), h('p', { class: 'mu sm' }, 'Comece por um modelo editável de exemplo.')))));
+        h('a', { class: 'card', href: '#/agenda', style: { textDecoration: 'none', color: 'inherit' } }, icon('upload', 24), h('h3', null, 'Importar grade'), h('p', { class: 'mu sm' }, 'Cole o texto do SIGAA, envie um PDF/imagem ou um arquivo .ics.')))));
   const heavy = C.heavyDays(store.acts, ctxFor(wk).holidays, wk);
   const now = new Date(); const dow = (now.getDay() + 6) % 7; const nowM = now.getHours() * 60 + now.getMinutes();
   const upcoming = store.acts.map((a) => { let d = (a.day - dow + 7) % 7; if (d === 0 && a.start < nowM) d = 7; return { a, d, k: d * 1440 + a.start }; }).filter((x) => x.a.category !== 'citi' || true).sort((x, y) => x.k - y.k).slice(0, 5);
   const nextExam = st.exams.filter((e) => e.week_start >= wk).sort((x, y) => x.week_start.localeCompare(y.week_start))[0];
   const ckDone = st.checkins.some((c) => c.week_start === wk);
-  const perDay = w.perDay.map((d) => ({ label: C.DAYS_SHORT[d.day], value: d.occupied, color: C.heavyDays(store.acts, {}, null).some((x) => x.day === d.day) ? '#F2BD69' : '#5B9DF2' }));
+  const perDay = w.perDay.filter((d) => d.work).map((d) => ({ label: C.DAYS_SHORT[d.day], value: d.occupied, color: C.heavyDays(store.acts, {}, null).some((x) => x.day === d.day) ? '#F2BD69' : '#5B9DF2' }));
   const open = st.incidents.filter((i) => i.status !== 'concluido').slice(0, 3);
   return h('div', { class: 'col', style: { gap: '20px' } },
     h('div', { class: 'ph' }, h('div', null, h('div', { class: 'eyebrow' }, `Semana de ${C.weekLabel(wk)}`), h('h1', null, `${hello}, ${first}!`)), h('div', { class: 'row' }, statusPill(st.status), st.status !== 'confirmada' ? h('a', { class: 'btn pri', href: '#/disponibilidade' }, 'Confirmar disponibilidade') : null)),
     h('div', { class: 'grid g2' }, availabilityCard(wk),
       h('div', { class: 'card' }, h('div', { class: 'eyebrow' }, 'Resumo visual da semana'), h('p', { class: 'xs mu', style: { margin: '4px 0 8px' } }, 'Horas ocupadas por dia (amarelo = dia pesado).'), barChart(perDay, { h: 190, unit: 'h', label: 'Horas ocupadas por dia', ref: undefined }))),
-    h('div', { class: 'grid g4' }, [['Horas ocupadas', C.fmtH(w.occupied) + 'h'], ['Tempo livre', C.fmtH(w.free) + 'h'], ['Descanso preservado', C.fmtH(w.rest) + 'h'], ['Meta mínima', w.goal + 'h']].map(([a, b]) => h('div', { class: 'card kpi' }, h('span', { class: 'mu sm' }, a), h('b', null, b)))),
+    h('div', { class: 'grid g4' }, [['Dedicadas ao CITi (reservado)', C.fmtH(w.citiBooked) + 'h'], ['Horas ocupadas', C.fmtH(w.occupied) + 'h'], ['Tempo livre', C.fmtH(w.free) + 'h'], ['Descanso preservado', C.fmtH(w.rest) + 'h'], ['Meta mínima', w.goal + 'h']].map(([a, b]) => h('div', { class: 'card kpi' }, h('span', { class: 'mu sm' }, a), h('b', null, b)))),
     h('div', { class: 'grid g2' },
       h('div', { class: 'card col' }, h('h3', null, 'Próximos compromissos'), upcoming.map(({ a, d }) => h('div', { class: 'row sp' }, h('div', { class: 'row' }, h('i', { class: 'dot', style: { background: C.CATS[a.category].color } }), h('div', null, h('b', null, a.title), h('div', { class: 'xs mu' }, `${d === 0 ? 'Hoje' : d === 1 ? 'Amanhã' : C.DAYS[a.day]} · ${hm(a.start)}–${hm(a.end)}`))), h('span', { class: 'pill' }, C.CATS[a.category].label)))),
       h('div', { class: 'card col' }, h('h3', null, 'Atenção'),
         heavy.length ? [...heavy.slice(0, 2).map((d) => h('div', { class: 'alertbox wa sm' }, d.message)), heavy.length > 2 ? h('div', { class: 'xs mu' }, `e mais ${heavy.length - 2} dia(s) pesado(s)`) : null, h('a', { href: '#/planejador', class: 'sm' }, 'Ver motivos e sugestões →')] : h('div', { class: 'alertbox ok sm' }, 'Nenhum dia pesado detectado na sua agenda. 👏'),
+        ...notices.map((n) => h('div', { class: 'alertbox bl sm' }, h('b', null, n.name), ` terá semana de provas de ${C.weekLabel(n.week_start)}${n.starts_in ? ` (começa em ${n.starts_in} dia(s))` : ' (em andamento)'}. Considere aliviar as demandas dessa pessoa.`)),
         nextExam ? h('div', { class: 'alertbox bl sm' }, `Próxima semana de provas: ${C.weekLabel(nextExam.week_start)} (meta de ${st.settings.minExam}h).`) : h('div', { class: 'alertbox sm mu' }, 'Nenhuma semana de provas cadastrada. ', h('a', { href: '#/disponibilidade' }, 'Cadastrar')),
         !ckDone ? h('div', { class: 'alertbox sm' }, 'Seu check-in desta semana está pendente (1 minuto). ', h('a', { href: '#/checkin' }, 'Fazer agora →')) : null,
         open.map((i) => h('div', { class: 'alertbox sm' }, `Imprevisto (${i.type}) ${C.fmtDM(i.start_date)}–${C.fmtDM(i.end_date)}: `, h('b', null, i.status))))));
@@ -273,11 +280,26 @@ const inicio = page((root) => {
 // ---------- Minha agenda ----------
 const agenda = page((root) => {
   let tab = 'grade'; const body = h('div'); const tabs = h('div', { class: 'tabs', role: 'tablist' });
-  const TABS = [['grade', 'Grade semanal'], ['biblioteca', 'Biblioteca de grades do CIn'], ['importar', 'Importar grade'], ['datas', 'Feriados e datas']];
+  const TABS = [['grade', 'Grade semanal'], ['importar', 'Importar grade'], ['datas', 'Feriados e datas']];
   const drawTabs = () => { clear(tabs); TABS.forEach(([k, t]) => tabs.append(h('button', { role: 'tab', class: tab === k ? 'on' : '', onClick: () => { tab = k; drawTabs(); draw(); } }, t))); };
   const key = (e) => { if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return; if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return; e.preventDefault(); e.shiftKey ? redo() : undo(); };
   document.addEventListener('keydown', key); onCleanup(() => document.removeEventListener('keydown', key));
   const draw = () => { clear(body); drawers[tab](); };
+  const calendarCards = () => {
+    const ics = h('input', { type: 'file', class: 'inp', accept: '.ics,text/calendar' }); const g = h('div', { class: 'col' });
+    const done = () => { tab = 'grade'; drawTabs(); draw(); };
+    body.append(h('div', { class: 'grid g2', style: { marginTop: '16px' } },
+      h('div', { class: 'card col' }, h('h3', null, 'Calendário (.ics): Google Agenda, Outlook, Apple'), h('p', { class: 'mu sm' }, 'Exporte sua agenda para o calendário que você usa, ou importe eventos de um arquivo .ics (no Google Agenda: Configurações → Importar e exportar → Exportar). Você confere tudo antes de adicionar.'),
+        h('div', null, h('button', { class: 'btn', onClick: () => { if (!store.acts.length) return toast('Sua agenda está vazia.', 'err'); const a = h('a', { href: URL.createObjectURL(new Blob([exportICS(store.acts, store.week)], { type: 'text/calendar' })), download: 'agenda-citi.ics' }); document.body.append(a); a.click(); a.remove(); toast('Arquivo .ics gerado. Importe-o no seu calendário.'); } }, 'Exportar minha agenda (.ics)')),
+        ics, h('div', null, h('button', { class: 'btn pri', onClick: async () => { const f = ics.files[0]; if (!f) return toast('Escolha um arquivo .ics.', 'err'); const r = parseICS(await f.text(), store.week); if (!r.rows.length) return toast('Nenhum evento aproveitável neste arquivo. ' + (r.errors[0] || ''), 'wa'); if (r.errors.length) toast(r.errors[0], 'wa'); reviewModal(r.rows, 'arquivo .ics', done); } }, 'Importar .ics'))),
+      h('div', { class: 'card col' }, h('h3', null, 'Google Agenda (conexão direta)'), g)));
+    load(g, async () => {
+      const st = await GET('/api/google/status');
+      if (!st.configured) return h('div', { class: 'alertbox sm' }, 'A conexão direta ainda não foi ativada neste servidor: quem administra precisa cadastrar as credenciais do Google (GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET). Enquanto isso, use o arquivo .ics ao lado.');
+      if (!st.connected) return h('div', { class: 'col' }, h('p', { class: 'mu sm' }, 'Conecte sua conta Google (somente leitura) para trazer os eventos da semana exibida. Nada é salvo sem sua conferência.'), h('div', null, h('button', { class: 'btn pri', onClick: async () => { try { location.href = (await GET('/api/google/auth')).url; } catch (e) { toast(e.message, 'err'); } } }, 'Conectar ao Google Agenda')));
+      return h('div', { class: 'col' }, h('span', { class: 'pill ok' }, '✓ conectado'), h('div', null, h('button', { class: 'btn pri', onClick: async () => { try { const r = await GET('/api/google/events?week=' + store.week); if (!r.rows.length) return toast('Nenhum evento com horário nessa semana.', 'wa'); reviewModal(r.rows, 'Google Agenda', done); } catch (e) { toast(e.message, 'err'); } } }, 'Importar eventos da semana exibida')));
+    });
+  };
   const drawers = {
     grade() {
       const bar = h('div', { class: 'row sp' }); const kp = h('div', { class: 'grid g4' }); const alerts = h('div', { class: 'col' }); const gridHost = h('div');
@@ -288,7 +310,7 @@ const agenda = page((root) => {
       const refresh = () => {
         undoB.disabled = !store.past.length; redoB.disabled = !store.future.length; undoB.title = store.past.length ? `Desfazer: ${store.past.at(-1).label}` : 'Nada para desfazer'; redoB.title = store.future.length ? `Refazer: ${store.future.at(-1).label}` : 'Nada para refazer';
         const w = calcWeek(store.week); const conf = C.findConflicts(store.acts); const hv = C.heavyDays(store.acts, ctxFor(store.week).holidays, store.week);
-        clear(kp).append(...[['CITi (75% do livre)', C.fmtH(w.citi) + 'h', w.meets ? 'ok' : 'wa'], ['Meta mínima', w.goal + 'h', ''], ['Tempo livre', C.fmtH(w.free) + 'h', ''], ['Ocupado (sem duplicar)', C.fmtH(w.occupied) + 'h', '']].map(([a, b, c]) => h('div', { class: 'card kpi', style: { padding: '12px 16px' } }, h('span', { class: 'mu xs' }, a), h('b', { class: c === 'ok' ? 'g-t' : '', style: { fontSize: '1.4rem', color: c === 'wa' ? 'var(--wa)' : '' } }, b))));
+        clear(kp).append(...[['CITi (75% do livre)', C.fmtH(w.citi) + 'h', w.meets ? 'ok' : 'wa'], ['Reservado para o CITi', C.fmtH(w.citiBooked) + 'h de ' + w.goal + 'h', ''], ['Meta mínima', w.goal + 'h', ''], ['Tempo livre', C.fmtH(w.free) + 'h', ''], ['Ocupado (sem duplicar)', C.fmtH(w.occupied) + 'h', '']].map(([a, b, c]) => h('div', { class: 'card kpi', style: { padding: '12px 16px' } }, h('span', { class: 'mu xs' }, a), h('b', { class: c === 'ok' ? 'g-t' : '', style: { fontSize: '1.4rem', color: c === 'wa' ? 'var(--wa)' : '' } }, b))));
         clear(alerts); if (conf.size) alerts.append(h('div', { class: 'alertbox rd sm' }, `${conf.size} atividade(s) com sobreposição de horário (contorno vermelho). Sobreposições não são contadas em dobro no cálculo.`)); if (hv.length) alerts.append(h('div', { class: 'alertbox wa sm' }, hv[0].message, hv.length > 1 ? ` Outros dias pesados: ${hv.slice(1).map((d) => C.DAYS[d.day]).join(', ')}.` : '', ' ', h('a', { href: '#/planejador' }, 'Ver motivos e sugestões')));
         if (!store.acts.length) alerts.append(h('div', { class: 'alertbox sm' }, 'Sua agenda está vazia. Clique em um horário da grade, importe uma grade ou use o assistente de IA.'));
         clear(gridHost).append(buildGrid());
@@ -296,16 +318,8 @@ const agenda = page((root) => {
       store.listeners.add(refresh); onCleanup(() => store.listeners.delete(refresh)); refresh();
       body.append(h('div', { class: 'col' }, bar, kp, alerts, h('div', { class: 'xs mu' }, 'Clique em um horário vazio para adicionar · arraste um bloco para mover · puxe a borda inferior para redimensionar · Ctrl+Z desfaz.'), gridHost, leg));
     },
-    biblioteca() {
-      const host = h('div'); body.append(host); load(host, async () => {
-        const lib = await GET('/api/library'); const c = h('select', null, lib.courses.map((x, i) => opt(i, x.name))); const p = h('select', null, [1, 2, 3, 4].map((n) => opt(n - 1, `${n}º período`))); const list = h('div', { class: 'col' });
-        const draw2 = () => { const per = lib.courses[+c.value].periods[+p.value]; clear(list); per.subjects.forEach((s, i) => list.append(h('label', { class: 'chk card', style: { padding: '12px 16px' } }, h('input', { type: 'checkbox', value: i, checked: true }), h('span', null, h('b', null, s.title), h('div', { class: 'xs mu' }, s.days.map((d) => C.DAYS_SHORT[d]).join('/') + ` · ${hm(s.start)}–${hm(s.end)} · horário de EXEMPLO`))))); };
-        c.onchange = p.onchange = draw2; draw2();
-        return h('div', { class: 'col' }, h('div', { class: 'alertbox wa sm' }, lib.disclaimer), h('div', { class: 'grid g2' }, field('Curso', c), field('Período', p)), list,
-          h('div', null, h('button', { class: 'btn pri', onClick: () => { const per = lib.courses[+c.value].periods[+p.value]; const ch = [...list.querySelectorAll('input:checked')].map((x) => per.subjects[+x.value]); if (!ch.length) return toast('Selecione ao menos uma disciplina.', 'err'); reviewModal(ch.flatMap((s) => s.days.map((d) => ({ title: s.title, day: d, start: s.start, end: s.end, place: s.place, category: 'aula' }))), 'modelo demonstrativo', () => { tab = 'grade'; drawTabs(); draw(); }); } }, 'Revisar e adicionar à agenda')));
-      });
-    },
-    importar() {
+    importar() { drawers.importarBase(); calendarCards(); },
+    importarBase() {
       const ta = h('textarea', { placeholder: 'Cole aqui o texto da grade. Uma disciplina por linha, por exemplo:\nCálculo 1 - Seg e Qua 08:00-10:00 - Sala E123\nProgramação  terça 14h às 16h', style: { minHeight: '150px' } });
       const file = h('input', { type: 'file', class: 'inp', accept: '.pdf,image/png,image/jpeg,image/webp' }); const out = h('div');
       const go = (r, src) => { if (!r.rows.length) { clear(out).append(h('div', { class: 'alertbox rd sm' }, 'Não foi possível identificar horários. Verifique o formato.', r.errors?.length ? h('ul', { class: 'clean' }, r.errors.slice(0, 5).map((x) => h('li', null, x))) : null)); return; } if (r.errors?.length) toast(`${r.errors.length} linha(s) ignorada(s).`, 'wa'); clear(out); reviewModal(r.rows, src, () => { tab = 'grade'; drawTabs(); draw(); }); };
@@ -316,11 +330,11 @@ const agenda = page((root) => {
     },
     datas() {
       const st = store.st; const yr = +store.week.slice(0, 4); const y = h('select', null, [yr - 1, yr, yr + 1].map((v) => opt(v, v, v === yr))); const list = h('div', { class: 'col' });
-      const draw3 = () => { clear(list); const personal = st.dates; const nat = C.nationalHolidays(+y.value); const all = [...nat.map((x) => ({ ...x, mine: false })), ...personal.filter((x) => x.date.startsWith(y.value)).map((x) => ({ ...x, mine: true }))].sort((a, b) => a.date.localeCompare(b.date));
-        list.append(h('div', { class: 'tw' }, h('table', null, h('thead', null, h('tr', null, ['Data', 'Dia', 'Feriado', 'Tipo', ''].map((t) => h('th', null, t)))), h('tbody', null, all.map((x) => h('tr', null, h('td', null, C.fmtDM(x.date)), h('td', null, C.DAYS_SHORT[(C.parseISO(x.date).getUTCDay() + 6) % 7]), h('td', null, x.name), h('td', null, h('span', { class: `pill ${x.mine ? 'ok' : x.kind === 'facultativo' ? '' : 'bl'}` }, x.mine ? x.kind : x.kind === 'facultativo' ? 'ponto facultativo (não desconta)' : 'nacional')), h('td', null, x.mine ? h('button', { class: 'btn sm dng', onClick: async () => { await DEL(`/api/dates/${x.id}`); await refreshState(); draw3(); } }, 'Remover') : null))))))); };
+      const draw3 = () => { clear(list); const personal = st.dates; const nat = C.allHolidays(+y.value); const all = [...nat.map((x) => ({ ...x, mine: false })), ...personal.filter((x) => x.date.startsWith(y.value)).map((x) => ({ ...x, mine: true }))].sort((a, b) => a.date.localeCompare(b.date));
+        list.append(h('div', { class: 'tw' }, h('table', null, h('thead', null, h('tr', null, ['Data', 'Dia', 'Feriado', 'Tipo', ''].map((t) => h('th', null, t)))), h('tbody', null, all.map((x) => h('tr', null, h('td', null, C.fmtDM(x.date)), h('td', null, C.DAYS_SHORT[(C.parseISO(x.date).getUTCDay() + 6) % 7]), h('td', null, x.name), h('td', null, h('span', { class: `pill ${x.mine ? 'ok' : x.kind === 'facultativo' ? '' : 'bl'}` }, x.mine ? x.kind : x.kind === 'facultativo' ? 'ponto facultativo (não desconta)' : x.kind)), h('td', null, x.mine ? h('button', { class: 'btn sm dng', onClick: async () => { await DEL(`/api/dates/${x.id}`); await refreshState(); draw3(); } }, 'Remover') : null))))))); };
       y.onchange = draw3; draw3();
       const d = h('input', { class: 'inp', type: 'date' }), n = h('input', { class: 'inp', maxlength: 60, placeholder: 'Ex.: Dia do município' }), k = h('select', null, [['estadual', 'Feriado estadual'], ['municipal', 'Feriado municipal'], ['pessoal', 'Data pessoal']].map(([a, b]) => opt(a, b)));
-      body.append(h('div', { class: 'col' }, h('div', { class: 'alertbox sm' }, 'Feriados nacionais (fixos e móveis, como Sexta-feira Santa) entram automaticamente. Carnaval, Quarta de Cinzas e Corpus Christi são pontos facultativos: aparecem na agenda, mas não alteram o cálculo. Em feriados, aulas e deslocamentos não contam como compromisso.'),
+      body.append(h('div', { class: 'col' }, h('div', { class: 'alertbox sm' }, 'Feriados nacionais (fixos e móveis, como Sexta-feira Santa) e de Pernambuco/Recife (Data Magna, Nossa Senhora do Carmo, Nossa Senhora da Conceição) entram automaticamente. Carnaval, Quarta de Cinzas, Corpus Christi, São João e as vésperas de Natal e Ano Novo são pontos facultativos: aparecem na agenda, mas não alteram o cálculo. Em feriados, aulas e deslocamentos não contam como compromisso.'),
         h('div', { class: 'card' }, h('h3', { style: { marginBottom: '12px' } }, 'Adicionar feriado estadual, municipal ou data pessoal'), h('div', { class: 'grid g4' }, field('Data', d), field('Nome', n), field('Tipo', k), h('div', { style: { alignSelf: 'end' } }, h('button', { class: 'btn pri', onClick: async () => { try { if (!d.value || !n.value.trim()) throw new Error('Informe data e nome.'); await POST('/api/dates', { date: d.value, name: n.value, kind: k.value }); toast('Data adicionada.'); await refreshState(); n.value = ''; draw3(); } catch (e) { toast(e.message, 'err'); } } }, 'Adicionar')))),
         h('div', { class: 'row' }, h('label', { style: { margin: 0 } }, 'Ano'), h('div', { style: { width: '120px' } }, y)), list));
     },
@@ -330,7 +344,7 @@ const agenda = page((root) => {
 });
 
 // ---------- Disponibilidade ----------
-const TYPE_LABEL = { pessoal: 'Problema pessoal', grade: 'Mudança na grade acadêmica', doenca: 'Doença', prova: 'Semana de provas', compromisso: 'Compromisso extraordinário', estagio: 'Alteração no estágio', outro: 'Outro imprevisto' };
+const TYPE_LABEL = { pessoal: 'Problema pessoal', grade: 'Mudança na grade acadêmica', doenca: 'Doença', prova: 'Semana de provas', compromisso: 'Compromisso extraordinário', outro: 'Outro imprevisto' };
 const disponibilidade = page((root) => {
   let tab = 'calculo'; const body = h('div'); const tabs = h('div', { class: 'tabs', role: 'tablist' });
   const TABS = [['calculo', 'Cálculo'], ['provas', 'Semanas de prova'], ['imprevistos', 'Mudanças e imprevistos'], ['simulador', 'Simulador de cenários'], ['diario', 'Diário de sustentabilidade']];
@@ -345,24 +359,35 @@ const disponibilidade = page((root) => {
           h('div', { class: 'grid g2' }, availabilityCard(store.week),
             h('div', { class: 'card col' }, h('h3', null, 'Como o cálculo é feito'),
               h('table', null, h('tbody', null, [
-                ['Tempo total na janela (7 dias × ' + C.fmtH((st.settings.winEnd - st.settings.winStart) / 60) + 'h)', C.fmtH(w.total) + 'h'], ['− Compromissos (aulas, deslocamentos, estudos, pessoais, outros)', '−' + C.fmtH(w.occupied) + 'h'],
+                [`Tempo total na janela (${st.settings.days.length} dias × ${C.fmtH((st.settings.winEnd - st.settings.winStart) / 60)}h, ${C.fmtT(st.settings.winStart)}–${C.fmtT(st.settings.winEnd)})`, C.fmtH(w.total) + 'h'], ['− Compromissos (aulas, deslocamentos, estudos, pessoais, outros)', '−' + C.fmtH(w.occupied) + 'h'],
                 ['= Tempo livre', C.fmtH(w.free) + 'h'], ['CITi = 75% do tempo livre', C.fmtH(w.citiRaw) + 'h'], w.impact ? ['− Imprevistos comunicados', '−' + C.fmtH(w.impact) + 'h'] : null, ['Descanso e flexibilidade = 25%', C.fmtH(w.rest) + 'h']].filter(Boolean).map(([a, b]) => h('tr', null, h('td', null, a), h('td', { style: { textAlign: 'right', fontWeight: 700 } }, b))))),
-              h('p', { class: 'xs mu' }, 'Atividades sobrepostas ou duplicadas são unidas (não contam em dobro). Atividades CITi não reduzem o tempo livre. Resultados são arredondados na tela; o cálculo mantém a precisão total.'))),
+              Object.keys(w.byCat).length ? h('div', { class: 'xs' }, h('span', { class: 'mu' }, 'Compromissos dentro da janela: '), Object.entries(w.byCat).map(([k, v]) => `${C.CATS[k].label} ${C.fmtH(v)}h`).join(' · ')) : null,
+              w.outside > 0.05 ? h('div', { class: 'alertbox wa xs' }, `${C.fmtH(w.outside)}h cadastradas fora da janela (${C.DAYS_SHORT.filter((_, i) => st.settings.days.includes(i)).join('–')}, ${C.fmtT(st.settings.winStart)}–${C.fmtT(st.settings.winEnd)}) não entram no cálculo.`) : null,
+              h('p', { class: 'xs mu' }, 'Só conta o período configurado (padrão: segunda a sexta, das 8h às 19h). Atividades sobrepostas ou duplicadas são unidas (não contam em dobro). Atividades CITi não reduzem o tempo livre. Resultados são arredondados na tela; o cálculo mantém a precisão total.'))),
           h('div', { class: 'grid g3' },
             h('div', { class: 'card kpi' }, h('span', { class: 'mu sm' }, 'Disponibilidade calculada'), h('b', null, C.fmtH(w.citi) + 'h')),
             h('div', { class: 'card kpi' }, h('span', { class: 'mu sm' }, 'Meta mínima' + (w.exam ? ' (semana excepcional)' : '')), h('b', null, w.goal + 'h')),
             h('div', { class: 'card kpi' }, h('span', { class: 'mu sm' }, 'Disponibilidade confirmada'), h('b', null, st.confirmation ? C.fmtH(st.confirmation.citi_hours) + 'h' : '—'), st.confirmation ? h('span', { class: 'xs mu' }, `em ${fmtDT(st.confirmation.confirmed_at)} (semana de ${C.fmtDM(st.confirmation.week_start)})`) : null)),
           !w.meets && store.acts.length ? h('div', { class: 'alertbox wa' }, C.MIN_MSG, h('div', { class: 'row', style: { marginTop: '8px' } }, h('a', { class: 'btn sm', href: '#/agenda' }, 'Revisar agenda'), h('button', { class: 'btn sm', onClick: () => { tab = 'imprevistos'; drawTabs(); draw(); } }, 'Comunicar GG'))) : null,
-          h('div', { class: 'card' }, h('h3', { style: { marginBottom: '8px' } }, 'Horas livres por dia'), barChart(w.perDay.map((d) => ({ label: C.DAYS_SHORT[d.day], value: d.free * C.DEFAULTS.citiPct, color: d.hol && d.hol.kind !== 'facultativo' ? '#5B9DF2' : '#42DD7B' })), { unit: 'h CITi', ref: w.goal / 7, refLabel: 'média diária da meta', label: 'Horas CITi possíveis por dia' })),
+          h('div', { class: 'card' }, h('h3', { style: { marginBottom: '8px' } }, 'Horas livres por dia'), barChart(w.perDay.filter((d) => d.work).map((d) => ({ label: C.DAYS_SHORT[d.day], value: d.free * C.DEFAULTS.citiPct, color: d.hol && d.hol.kind !== 'facultativo' ? '#5B9DF2' : '#42DD7B' })), { unit: 'h CITi', ref: w.goal / Math.max(1, store.st.settings.days.length), refLabel: 'média diária da meta', label: 'Horas CITi possíveis por dia' })),
           h('div', { class: 'row' }, h('button', { class: 'btn pri', disabled: !store.acts.length, onClick: async (e) => { try { if (store.unsynced) await doSave(); const r = await POST('/api/confirm'); toast(r.meets ? 'Disponibilidade confirmada!' : 'Confirmada, porém abaixo da meta mínima. Considere comunicar GG.', r.meets ? '' : 'wa'); await redraw(); } catch (x) { toast(x.message, 'err'); } } }, icon('check', 16), 'Confirmar disponibilidade'), h('span', { class: 'xs mu' }, 'A confirmação registra uma foto da sua agenda atual. O rascunho continua independente.')));
       };
       store.listeners.add(dr); onCleanup(() => store.listeners.delete(dr)); dr(); body.append(h('div', { class: 'col' }, wn, host));
     },
     provas() {
-      const st = store.st; const d = h('input', { class: 'inp', type: 'date' }), d2 = h('input', { class: 'inp', type: 'date' }), k = h('select', null, opt('prova', 'Semana de provas'), opt('intenso', 'Período acadêmico excepcionalmente intenso')), n = h('input', { class: 'inp', maxlength: 120 });
-      body.append(h('div', { class: 'grid g2' }, h('div', { class: 'card col' }, h('h3', null, 'Cadastrar semana de provas'), h('p', { class: 'mu sm' }, `Nas semanas marcadas, a meta mínima cai de ${st.settings.minRegular}h para ${st.settings.minExam}h e o cálculo é refeito automaticamente.`), field('Data da avaliação (ou início)', d), field('Até (opcional, para vários dias)', d2), field('Tipo', k), field('Observação (opcional)', n),
-        h('div', null, h('button', { class: 'btn pri', onClick: async () => { try { if (!d.value) throw new Error('Informe a data da avaliação.'); const dates = [d.value]; if (d2.value) { if (d2.value < d.value) throw new Error('A data final deve ser posterior à inicial.'); for (let x = d.value; x <= d2.value; x = C.addDays(x, 1)) dates.push(x); } await POST('/api/exams', { dates, kind: k.value, note: n.value }); toast('Semana(s) cadastrada(s). Meta recalculada.'); await redraw(); } catch (e) { toast(e.message, 'err'); } } }, 'Cadastrar'))),
-        h('div', { class: 'card col' }, h('h3', null, 'Semanas cadastradas'), st.exams.length ? st.exams.map((e) => h('div', { class: 'row sp' }, h('div', null, h('b', null, C.weekLabel(e.week_start)), h('div', { class: 'xs mu' }, `${e.kind === 'prova' ? 'Semana de provas' : 'Período intenso'} · meta ${st.settings.minExam}h · CITi calculado ${C.fmtH(calcWeek(e.week_start).citi)}h${e.note ? ' · ' + e.note : ''}`)), h('button', { class: 'btn sm dng', onClick: async () => { await DEL(`/api/exams/${e.id}`); await redraw(); } }, 'Remover'))) : empty('Nenhuma semana cadastrada.'))));
+      const st = store.st; const t = h('input', { class: 'inp', maxlength: 60, placeholder: 'Ex.: Cálculo 1' }), d = h('input', { class: 'inp', type: 'date' }), s1 = time24('08:00'), e1 = time24('10:00');
+      const wkIn = h('input', { class: 'inp', type: 'date' }), note = h('input', { class: 'inp', maxlength: 120, placeholder: 'Opcional' });
+      const evs = st.evals; const by = {}; evs.forEach((x) => (by[C.weekStart(x.date)] ||= []).push(x));
+      body.append(h('div', { class: 'grid g2' }, h('div', { class: 'col' },
+        h('div', { class: 'card col' }, h('h3', null, 'Cadastrar avaliação'), h('p', { class: 'mu sm' }, `Informe data e horário de cada prova. O horário entra no cálculo (reduz o tempo livre) e a semana passa a ter meta de ${st.settings.minExam}h em vez de ${st.settings.minRegular}h.`),
+          field('Disciplina', t), field('Data da prova', d), h('div', { class: 'grid g2' }, field('Início', s1), field('Fim', e1)),
+          h('div', { class: 'alertbox bl xs' }, 'Seu squad e GG serão avisados (nome e semana de provas, sem a disciplina) para aliviar suas demandas. O ideal é cadastrar com pelo menos 5 dias de antecedência; o aviso fica visível para o squad de 7 dias antes até o fim da semana.'),
+          h('div', null, h('button', { class: 'btn pri', onClick: async () => { try { if (!d.value) throw new Error('Informe a data da prova.'); const a = C.toMin(s1.value), b = C.toMin(e1.value); if (b <= a) throw new Error('O fim deve ser depois do início.'); const r = await POST('/api/evals', { date: d.value, start: a, end: b, title: t.value }); toast('Avaliação cadastrada. Disponibilidade recalculada e squad avisado.'); if (r.warn) toast(r.warn, 'wa'); await redraw(); } catch (e) { toast(e.message, 'err'); } } }, 'Cadastrar avaliação'))),
+        h('div', { class: 'card col' }, h('h3', null, 'Período acadêmico excepcionalmente intenso'), h('p', { class: 'mu sm' }, 'Para semanas puxadas sem horário de prova definido (trabalhos, entregas). A meta da semana também cai para ' + st.settings.minExam + 'h.'), field('Qualquer data da semana', wkIn), field('Observação', note),
+          h('div', null, h('button', { class: 'btn', onClick: async () => { try { if (!wkIn.value) throw new Error('Informe uma data da semana.'); await POST('/api/exams', { dates: [wkIn.value], kind: 'intenso', note: note.value }); toast('Período cadastrado. Meta recalculada.'); await redraw(); } catch (e) { toast(e.message, 'err'); } } }, 'Cadastrar período')))),
+        h('div', { class: 'card col' }, h('h3', null, 'Avaliações e semanas cadastradas'),
+          Object.keys(by).length ? Object.keys(by).sort().map((wk) => { const w = calcWeek(wk); return h('div', { class: 'alertbox' }, h('b', null, C.weekLabel(wk)), h('div', { class: 'xs mu' }, `Meta ${w.goal}h · CITi calculado ${C.fmtH(w.citi)}h (já descontando as provas)`), by[wk].map((x) => h('div', { class: 'row sp sm', style: { marginTop: '6px' } }, h('span', null, `${C.DAYS_SHORT[(C.parseISO(x.date).getUTCDay() + 6) % 7]} ${C.fmtDM(x.date)} · ${hm(x.start)}–${hm(x.end)} · ${x.title}`), h('button', { class: 'btn sm dng', onClick: async () => { await DEL(`/api/evals/${x.id}`); await redraw(); } }, 'Remover')))); }) : h('p', { class: 'mu sm' }, 'Nenhuma avaliação cadastrada.'),
+          st.exams.length ? [h('hr'), h('b', { class: 'sm' }, 'Períodos intensos / semanas marcadas'), ...st.exams.map((e) => h('div', { class: 'row sp' }, h('div', null, h('b', null, C.weekLabel(e.week_start)), h('div', { class: 'xs mu' }, `${e.kind === 'prova' ? 'Semana de provas' : 'Período intenso'} · meta ${st.settings.minExam}h${e.note ? ' · ' + e.note : ''}`)), h('button', { class: 'btn sm dng', onClick: async () => { await DEL(`/api/exams/${e.id}`); await redraw(); } }, 'Remover')))] : null)));
     },
     imprevistos() {
       const st = store.st; const type = h('select', null, Object.entries(TYPE_LABEL).map(([a, b]) => opt(a, b))); const a = h('input', { class: 'inp', type: 'date', value: C.todayISO() }), b = h('input', { class: 'inp', type: 'date', value: C.addDays(C.todayISO(), 6) }); const imp = h('input', { class: 'inp', type: 'number', min: 0, max: 112, step: 0.5, value: 5 }); const note = h('textarea', { maxlength: 280, placeholder: 'Opcional. Não é necessário detalhar informações pessoais — um motivo genérico basta.' }); const prev = h('div', { class: 'alertbox sm' });
@@ -387,7 +412,6 @@ function simulador(body, redraw) {
     const gap = (list2, d, dur) => { for (let s = 1140; s + dur <= 1320; s += 30) if (!C.merge(C.dayIntervals(list2, d, false, { all: true })).some(([a, b]) => a < s + dur && b > s)) return s; for (let s = 420; s + dur <= 1320; s += 30) if (!C.merge(C.dayIntervals(list2, d, false, { all: true })).some(([a, b]) => a < s + dur && b > s)) return s; return null; };
     for (const c of ch) {
       if (c.kind === 'aula') c.days.forEach((d) => res.push({ id: uid(), day: d, start: c.start, end: c.end, title: 'Disciplina (simulada)', category: 'aula' }));
-      if (c.kind === 'estagio') [0, 1, 2, 3, 4].forEach((d) => res.push({ id: uid(), day: d, start: c.start, end: c.end, title: 'Estágio (simulado)', category: 'outro' }));
       if (c.kind === 'estudo') (c.days || [0, 1, 2, 3, 4, 5, 6]).forEach((d) => { const s = gap(res, d, c.hours * 60); if (s != null) res.push({ id: uid(), day: d, start: s, end: s + c.hours * 60, title: 'Estudo extra (simulado)', category: 'estudo' }); });
     }
     return res;
@@ -404,11 +428,10 @@ function simulador(body, redraw) {
   };
   const drawList = () => { clear(list); changes.forEach((c, i) => list.append(h('div', { class: 'row sp alertbox sm' }, c.label, h('button', { class: 'btn sm gh', onClick: () => { changes.splice(i, 1); drawList(); run(); } }, 'Remover')))); };
   const add = (c) => { changes.push(c); drawList(); run(); };
-  const dd = daysPicker([1], false); const s1 = timeInput(840), e1 = timeInput(1020); const s2 = timeInput(480), e2 = timeInput(720); const hrs = h('input', { class: 'inp', type: 'number', min: 0.5, max: 6, step: 0.5, value: 2 });
+  const dd = daysPicker([1], false); const s1 = timeInput(840), e1 = timeInput(1020); const hrs = h('input', { class: 'inp', type: 'number', min: 0.5, max: 6, step: 0.5, value: 2 });
   body.append(h('div', { class: 'col' }, h('div', { class: 'alertbox sm' }, 'Experimente alterações hipotéticas. Nada aqui altera sua agenda oficial.'),
     h('div', { class: 'grid g3' },
       h('div', { class: 'card col' }, h('h3', null, 'E se eu adicionar uma disciplina?'), dd, h('div', { class: 'grid g2' }, field('Início', s1), field('Fim', e1)), h('button', { class: 'btn', onClick: () => { const d = dd.get(); if (!d.length) return toast('Escolha ao menos um dia.', 'err'); const s = C.toMin(s1.value), e = C.toMin(e1.value); if (e <= s) return toast('Fim deve ser após o início.', 'err'); add({ kind: 'aula', days: d, start: s, end: e, label: `Disciplina em ${d.map((x) => C.DAYS_SHORT[x]).join('/')} ${hm(s)}–${hm(e)}` }); } }, 'Simular')),
-      h('div', { class: 'card col' }, h('h3', null, 'E se eu começar um estágio?'), p0('Seg a Sex'), h('div', { class: 'grid g2' }, field('Início', s2), field('Fim', e2)), h('button', { class: 'btn', onClick: () => { const s = C.toMin(s2.value), e = C.toMin(e2.value); if (e <= s) return toast('Fim deve ser após o início.', 'err'); add({ kind: 'estagio', start: s, end: e, label: `Estágio Seg–Sex ${hm(s)}–${hm(e)}` }); } }, 'Simular')),
       h('div', { class: 'card col' }, h('h3', null, 'E se eu estudar mais por dia?'), p0('Todos os dias'), field('Horas extras por dia', hrs), h('button', { class: 'btn', onClick: () => { const v = +hrs.value; if (!(v > 0 && v <= 6)) return toast('Informe de 0,5 a 6 horas.', 'err'); add({ kind: 'estudo', hours: v, label: `+${C.fmtH(v)}h de estudo por dia` }); } }, 'Simular'))),
     list, out, h('div', { class: 'card col' }, h('h3', null, 'Simulações salvas'), st.simulations.length ? st.simulations.map((s) => h('div', { class: 'row sp alertbox sm' }, h('div', null, h('b', null, s.name), h('div', { class: 'xs mu' }, `${C.fmtH(s.result.base)}h → ${C.fmtH(s.result.sim)}h · ${fmtDT(s.created_at)} · ${(s.changes.list || []).map((c) => c.label).join('; ')}`)), h('div', { class: 'row' }, h('button', { class: 'btn sm', onClick: () => { changes = s.changes.list || []; drawList(); run(); window.scrollTo(0, 0); } }, 'Reabrir'), h('button', { class: 'btn sm dng', onClick: async () => { await DEL(`/api/simulations/${s.id}`); await refreshState(); redraw(); } }, 'Excluir')))) : empty('Nenhuma simulação salva.'))));
   function p0(t) { return h('p', { class: 'mu sm' }, t); }
@@ -449,7 +472,7 @@ const planejador = page((root) => {
         const per = h('select', null, [['manha', 'Manhã'], ['tarde', 'Tarde'], ['noite', 'Noite']].map(([a, b]) => opt(a, b, (prefs().period || 'tarde') === a))); const plan = C.planBlocks(store.acts, store.st.settings, { period: per.value }, target, ctxFor(wk).holidays, wk);
         clear(host).append(h('div', { class: 'alertbox sm' }, `Meta de referência: ${C.fmtH(target)}h. Já reservado como "CITi": ${C.fmtH(plan.scheduled)}h. Sugestões nunca alteram sua agenda automaticamente.`),
           h('div', { class: 'row' }, h('label', { style: { margin: 0 } }, 'Horário preferido'), h('div', { style: { width: '160px' } }, per)),
-          plan.tips.map((t) => h('div', { class: 'alertbox ok sm' }, t)),
+          ...plan.tips.map((t) => h('div', { class: 'alertbox ok sm' }, t)),
           plan.blocks.length ? h('div', { class: 'card col' }, h('h3', null, 'Blocos recomendados'), plan.blocks.map((b) => h('div', { class: 'row sp alertbox sm' }, h('div', null, h('b', null, `${C.DAYS[b.day]} · ${hm(b.start)}–${hm(b.end)}`), h('div', { class: 'xs mu' }, `${C.fmtH((b.end - b.start) / 60)}h seguidas · janela livre${plan.heavy.includes(b.day) ? '' : ' em dia sem sobrecarga'}`)), h('div', { class: 'row' }, h('button', { class: 'btn sm', onClick: () => activityModal({ day: b.day, start: b.start, end: b.end, title: 'Bloco CITi', category: 'citi' }) }, 'Editar e adicionar'), h('button', { class: 'btn sm pri', onClick: () => { commit('Adicionou bloco CITi recomendado', [...store.acts, { id: uid(), day: b.day, start: b.start, end: b.end, title: 'Bloco CITi', category: 'citi' }]); toast('Bloco adicionado.', '', { label: 'Desfazer', fn: undo }); dr(); } }, 'Adicionar'))))) : empty(store.acts.length ? 'Sem janelas livres de 90 min ou mais, ou a meta já está reservada.' : 'Monte sua agenda para receber recomendações.'));
         per.onchange = () => { store.st.me.prefs = { ...prefs(), period: per.value }; dr(); };
       };
@@ -473,6 +496,7 @@ const planejador = page((root) => {
 function assistant(body) {
   let proposal = [], meta = { examWeeks: [], incidents: [] }; const chat = h('div', { class: 'chat', role: 'log', 'aria-live': 'polite' }); const prev = h('div', { class: 'col' });
   const input = h('textarea', { placeholder: 'Descreva sua rotina… Ex.: Tenho aula segunda, quarta e sexta das oito ao meio-dia. Levo uma hora no deslocamento diário e quero estudar duas horas por dia.', 'aria-label': 'Mensagem para o assistente', style: { minHeight: '72px' } });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   const say = (cls, t) => { chat.append(h('div', { class: `msg ${cls}` }, t)); chat.scrollTop = chat.scrollHeight; };
   say('a', 'Olá! Conte sobre sua rotina com suas palavras (texto ou voz). Vou montar uma proposta de agenda para você conferir — nada é salvo sem a sua confirmação. Depois você pode corrigir conversando, por exemplo: "mude a aula de terça para 15h às 17h" ou "remova o estudo de sexta".');
   const send = async (txt) => {

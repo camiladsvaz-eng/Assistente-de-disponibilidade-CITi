@@ -14,6 +14,7 @@ function route() {
   const hash = location.hash.slice(1);
   if (cleanup) { try { cleanup(); } catch { /* */ } cleanup = null; }
   if (hash.startsWith('/redefinir/')) return renderReset(hash.split('/')[2]);
+  if (hash.startsWith('/convite/')) return renderInvite(hash.split('/')[2]);
   if (!user) { shellFor = null; return renderLogin(); }
   const gg = user.role === 'GG';
   const home = gg ? '/gg/visao-geral' : '/inicio';
@@ -104,6 +105,13 @@ function forgotModal() {
 function registerModal() {
   const n = h('input', { class: 'inp', autocomplete: 'name' }), e = h('input', { class: 'inp', type: 'email', autocomplete: 'email' }), p = h('input', { class: 'inp', type: 'password', autocomplete: 'new-password' }); const out = h('div', { class: 'fe' });
   modal('Criar conta de membro', h('div', { class: 'col' }, field('Nome completo', n), field('E-mail', e), field('Senha (mín. 8 caracteres, com letras e números)', p), out), { foot: (close) => [h('button', { class: 'btn', onClick: close }, 'Cancelar'), h('button', { class: 'btn pri', onClick: async () => { out.textContent = ''; if (!n.value.trim() || !/.+@.+\..+/.test(e.value)) { out.textContent = 'Informe nome e e-mail válidos.'; return; } try { user = (await POST('/api/register', { name: n.value, email: e.value, password: p.value })).user; close(); location.hash = ''; route(); } catch (x) { out.textContent = x.message; } } }, 'Criar conta')] });
+}
+async function renderInvite(token) {
+  const n = h('input', { class: 'inp', autocomplete: 'name' }), p = h('input', { class: 'inp', type: 'password', autocomplete: 'new-password' }); const out = h('div', { class: 'fe' });
+  let email = ''; try { email = (await GET('/api/invite/' + token)).email; } catch (x) { out.textContent = x.message; }
+  clear(app).append(h('div', { class: 'login' }, h('div', { class: 'box', style: { gridColumn: '1/-1' } }, h('img', { src: '/logo.png', alt: 'CITi', style: { height: '48px', alignSelf: 'flex-start' } }), h('h1', null, 'Acesso de GG'),
+    email ? [h('p', { class: 'mu sm' }, 'Você foi autorizado(a) a administrar a plataforma com o e-mail ', h('b', null, email), '. Crie sua conta e defina uma senha.'), field('Nome completo', n), field('Senha (mín. 8 caracteres, com letras e números)', p), out,
+      h('button', { class: 'btn pri', onClick: async () => { try { user = (await POST('/api/invite/accept', { token, name: n.value, password: p.value })).user; location.hash = ''; route(); } catch (x) { out.textContent = x.message; } } }, 'Criar conta e entrar')] : out, h('a', { href: '#' }, 'Ir para o login'))));
 }
 function renderReset(token) {
   const p = h('input', { class: 'inp', type: 'password', autocomplete: 'new-password' }); const out = h('div', { class: 'fe' });

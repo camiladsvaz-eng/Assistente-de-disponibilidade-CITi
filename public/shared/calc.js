@@ -7,11 +7,13 @@ export const CATS = {
   estudo: { label: 'Estudo', color: '#F2BD69', academic: false, counts: true },
   pessoal: { label: 'Pessoal', color: '#F08BB4', academic: false, counts: true },
   citi: { label: 'CITi', color: '#42DD7B', academic: false, counts: false },
+  prova: { label: 'Prova', color: '#FF8A5B', academic: false, counts: true },
   outro: { label: 'Outro', color: '#9BAAA1', academic: false, counts: true },
 };
 export const DAYS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
 export const DAYS_SHORT = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
-export const DEFAULTS = { citiPct: 0.75, minRegular: 20, minExam: 10, winStart: 420, winEnd: 1320 };
+// Janela de cálculo: segunda a sexta, das 8h às 19h.
+export const DEFAULTS = { citiPct: 0.75, minRegular: 20, minExam: 10, winStart: 480, winEnd: 1140, days: [0, 1, 2, 3, 4] };
 
 // ---------- datas ----------
 const pad = (n) => String(n).padStart(2, '0');
@@ -62,10 +64,22 @@ export function nationalHolidays(y) {
   );
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
+/** Feriados e pontos facultativos de Pernambuco/Recife. */
+export function regionalHolidays(y) {
+  return [
+    { date: `${y}-03-06`, name: 'Data Magna de Pernambuco', kind: 'estadual' },
+    { date: `${y}-06-24`, name: 'São João (ponto facultativo)', kind: 'facultativo' },
+    { date: `${y}-07-16`, name: 'Nossa Senhora do Carmo (Recife)', kind: 'municipal' },
+    { date: `${y}-12-08`, name: 'Nossa Senhora da Conceição (Recife)', kind: 'municipal' },
+    { date: `${y}-12-24`, name: 'Ponto facultativo (véspera de Natal)', kind: 'facultativo' },
+    { date: `${y}-12-31`, name: 'Ponto facultativo (véspera de Ano Novo)', kind: 'facultativo' },
+  ];
+}
+export const allHolidays = (y) => [...nationalHolidays(y), ...regionalHolidays(y)].sort((a, b) => a.date.localeCompare(b.date));
 /** Mapa data -> {name, kind}. personal: [{date,name,kind}] (estadual/municipal/pessoal) */
 export function holidayMap(from, to, personal = []) {
   const map = {};
-  for (let y = +from.slice(0, 4); y <= +to.slice(0, 4); y++) for (const h of nationalHolidays(y)) map[h.date] = h;
+  for (let y = +from.slice(0, 4); y <= +to.slice(0, 4); y++) for (const h of allHolidays(y)) map[h.date] = h;
   for (const p of personal) map[p.date] = { date: p.date, name: p.name, kind: p.kind || 'pessoal' };
   return map;
 }
@@ -130,26 +144,31 @@ export function findConflicts(acts) {
  * Tempo livre = tempo total - compromissos (união de intervalos, sem dupla contagem)
  * CITi = 75% do tempo livre; descanso = 25%; imprevistos reduzem as horas CITi (nunca criam horas).
  */
-export function weekCalc(acts, wk, ctx = {}) {
-  const cfg = { ...DEFAULTS, ...(ctx.cfg || {}) };
+export function weekCalc(acts0, wk, ctx = {}) {
+  const cfg = { ...DEFAULTS, ...(ctx.cfg || {}) }; const days = cfg.days || DEFAULTS.days;
+  const acts = ctx.extra?.length ? acts0.concat(ctx.extra) : acts0;
   const winLen = cfg.winEnd - cfg.winStart;
-  let occ = 0; const perDay = [];
+  let occ = 0, regAll = 0; const perDay = []; const byCat = {};
   for (let i = 0; i < 7; i++) {
-    const date = addDays(wk, i), hol = ctx.holidays?.[date] || null;
-    const iv = clip(merge(dayIntervals(acts, i, isOff(hol))), cfg.winStart, cfg.winEnd);
-    const m = sum(iv); occ += m;
-    perDay.push({ date, day: i, occupied: m / 60, free: (winLen - m) / 60, hol });
+    const date = addDays(wk, i), hol = ctx.holidays?.[date] || null, off = isOff(hol), work = days.includes(i);
+    const raw = merge(dayIntervals(acts, i, off)); regAll += sum(raw);
+    const m = work ? sum(clip(raw, cfg.winStart, cfg.winEnd)) : 0; occ += m;
+    if (work) for (const c of Object.keys(CATS)) { if (!CATS[c].counts) continue; const mc = sum(clip(merge(dayIntervals(acts.filter((a) => a.category === c), i, off)), cfg.winStart, cfg.winEnd)); if (mc) byCat[c] = (byCat[c] || 0) + mc / 60; }
+    perDay.push({ date, day: i, work, occupied: m / 60, free: work ? (winLen - m) / 60 : 0, hol });
   }
-  const total = (7 * winLen) / 60, occupied = occ / 60, free = total - occupied;
+  const total = (days.length * winLen) / 60, occupied = occ / 60, free = total - occupied;
   const citiRaw = free * cfg.citiPct, rest = free * (1 - cfg.citiPct);
   const we = addDays(wk, 6);
   const impact = (ctx.incidents || []).filter((x) => x.start_date <= we && x.end_date >= wk).reduce((t, x) => t + (+x.impact_hours || 0), 0);
   const citi = Math.max(0, citiRaw - impact);
   const exam = ctx.exam || null;
   const goal = exam ? cfg.minExam : cfg.minRegular;
-  return { week: wk, total, occupied, free, citiRaw, citi, rest, impact, exam, goal, meets: citi + 1e-9 >= goal, gap: Math.max(0, goal - citi), perDay, holidays: perDay.filter((d) => d.hol) };
+  const citiBooked = acts0.filter((a) => a.category === 'citi').reduce((t, a) => t + (a.end - a.start) / 60, 0);
+  return { week: wk, total, occupied, free, citiRaw, citi, rest, impact, exam, goal, meets: citi + 1e-9 >= goal, gap: Math.max(0, goal - citi), perDay, holidays: perDay.filter((d) => d.hol), byCat, registered: regAll / 60, outside: Math.max(0, regAll / 60 - occupied), citiBooked };
 }
 
+/** Provas cadastradas pelo membro viram compromissos (somente leitura) na semana em que ocorrem. */
+export const evalActs = (evals, wk) => (evals || []).filter((e) => e.date >= wk && e.date <= addDays(wk, 6)).map((e) => ({ id: 'ev' + e.id, day: (parseISO(e.date).getUTCDay() + 6) % 7, start: e.start, end: e.end, title: e.title || 'Prova', category: 'prova', ro: true }));
 export const MIN_MSG = 'Com sua rotina atual, não foi possível atingir a disponibilidade mínima. Revise sua agenda ou comunique GG.';
 
 // ---------- dias pesados ----------
@@ -178,7 +197,7 @@ export const heavyDays = (acts, holMap = {}, wk = null, cfg) => [0, 1, 2, 3, 4, 
 
 // ---------- janelas livres / planejador ----------
 export function freeWindows(acts, di, off, cfg = DEFAULTS, minLen = 60) {
-  const c = { ...DEFAULTS, ...cfg };
+  const c = { ...DEFAULTS, ...cfg }; if (!c.days.includes(di)) return [];
   const busy = merge(clip(dayIntervals(acts, di, off, { all: true }), c.winStart, c.winEnd));
   const out = []; let cur = c.winStart;
   for (const [s, e] of busy) { if (s - cur >= minLen) out.push([cur, s]); cur = Math.max(cur, e); }
@@ -229,7 +248,7 @@ export function recommend(acts, ctx = {}) {
     if (st) {
       const dur = st.end - st.start;
       for (const t of light) {
-        if (t.day === L.day || t.heavy || t.hours > 6) continue;
+        if (t.day === L.day || t.heavy || t.hours > 6 || !cfg.days.includes(t.day)) continue;
         const w = freeWindows(acts, t.day, false, cfg, dur).find(([s, e]) => e - s >= dur);
         if (w) { out.push({ id: `mv-${st.id}`, title: `Mover "${st.title}" de ${DAYS[L.day]} para ${DAYS[t.day]}`, why: `${DAYS[L.day]} soma ${fmtH(L.hours)}h de compromissos (${L.reasons[0]}). ${DAYS[t.day]} tem apenas ${fmtH(t.hours)}h ocupadas e uma janela livre às ${fmtTH(w[0])}.`, op: { type: 'move', id: st.id, day: t.day, start: w[0] } }); break; }
       }
@@ -256,6 +275,7 @@ export function recommend(acts, ctx = {}) {
 export function freeSlots(acts, cfg, holMap = {}, wk = null) {
   const c = { ...DEFAULTS, ...cfg }; const n = (c.winEnd - c.winStart) / 30;
   return Array.from({ length: 7 }, (_, d) => {
+    if (!c.days.includes(d)) return Array(n).fill(false);
     const busy = merge(dayIntervals(acts, d, wk ? isOff(holMap[addDays(wk, d)]) : false, { all: true }));
     return Array.from({ length: n }, (_, k) => { const s = c.winStart + k * 30; return !busy.some(([a, b]) => a < s + 30 && b > s); });
   });

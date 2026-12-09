@@ -10,14 +10,14 @@ npm test         # 46 testes de API (cenários 1–8 do desafio) usando banco te
 node tests/ui_smoke.mjs   # navega por todas as telas em Edge/Chrome headless e falha se houver erro de console
 ```
 
-## Contas de demonstração (dados 100% fictícios; senha `Demo@1234`)
-| Perfil | E-mail |
-|---|---|
-| GG (administrador) | `gg@citi.demo` |
-| Membro com agenda cheia | `membro@citi.demo` |
-| Novo membro (agenda vazia) | `novo@citi.demo` |
+## Primeiro acesso (produção)
+Sem dados fictícios: o servidor cria apenas **uma conta de GG** na primeira execução (`ADMIN_EMAIL` / `ADMIN_PASSWORD`; sem `ADMIN_PASSWORD` usa `gg@citi.demo` / `Demo@1234` — **troque em produção**).
+- **Acesso de GG é restrito:** em *Membros → Equipe de GG*, quem já é GG gera um convite (link de uso único, 7 dias). A pessoa abre o link, cria a conta e define a senha.
+- **Membros** criam a própria conta pela tela de login e cadastram a agenda.
+- `SEED_DEMO_DATA=true` (só desenvolvimento/testes) popula 3 squads, 21 membros e dados fictícios (`membro@citi.demo`, `novo@citi.demo`, senha `Demo@1234`).
 
-A base traz 3 squads (21 membros), agendas variadas, semanas de prova, check-ins, imprevistos e alertas. Os botões de acesso rápido aparecem na tela de login enquanto `DEMO_MODE` não for `false`.
+## Regras de cálculo
+Só conta a janela configurada (padrão **segunda a sexta, 8h–19h**; editável em Configurações). Horários de prova entram como ocupados; semanas de prova/intensas têm meta de 10h. Feriados nacionais e de Recife/PE (Data Magna, São João, N. Sra. do Carmo, N. Sra. da Conceição, 24/12 e 31/12 facultativos) são descontados.
 
 ## Variáveis de ambiente
 | Variável | Padrão | Função |
@@ -26,6 +26,10 @@ A base traz 3 squads (21 membros), agendas variadas, semanas de prova, check-ins
 | `DB_PATH` | `./data/citi.db` | Arquivo SQLite (use um volume persistente em produção) |
 | `DEMO_MODE` | ligado | `false` desliga seed de demonstração, credenciais na tela e exibição do link de redefinição de senha |
 | `COOKIE_SECURE` | — | `true` marca o cookie de sessão como Secure (atrás de HTTPS) |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | — | Conta GG inicial |
+| `PUBLIC_URL` | — | URL pública usada nos links de convite / OAuth |
+| `SEED_DEMO_DATA` | — | `true` cria dados fictícios (apenas dev) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | — | Habilita Google Agenda (redirect: `PUBLIC_URL/api/google/callback`) |
 | `ANTHROPIC_API_KEY` | — | Opcional. Habilita a leitura de PDF/imagem da grade (OCR com IA). Modelo via `ANTHROPIC_MODEL` |
 
 ## Publicação
@@ -34,7 +38,7 @@ Há um `Dockerfile` (Node 24, volume `/data`). Em qualquer plataforma com Docker
 ## Arquitetura
 - `public/shared/calc.js`: motor de cálculo único usado pelo servidor e pelo navegador (75%/25%, metas 20h/10h, feriados nacionais fixos e móveis, dias pesados, janelas livres, planejador, recomendador, semáforo).
 - `public/shared/nlp.js`: interpretador de rotina em português (texto e voz transcrita) e de grades coladas.
-- `server/`: API HTTP (`server.js`), SQLite (`db.js`), agregações de GG (`analytics.js`), seed (`seed.js`), biblioteca demonstrativa do CIn (`library.js`).
+- `server/`: API HTTP (`server.js`), SQLite (`db.js`), agregações de GG (`analytics.js`), seed (`seed.js`).
 - `public/js/`: SPA (`app.js`, `member.js`, `gg.js`, `core.js`).
 
 ## Segurança e privacidade
@@ -48,5 +52,6 @@ Há um `Dockerfile` (Node 24, volume `/data`). Em qualquer plataforma com Docker
 - **E-mail:** não há SMTP; lembretes e confirmações vão para a central de notificações. A recuperação de senha mostra o link na tela apenas em `DEMO_MODE`; fora dele o link vai para o log do servidor.
 - **Voz** usa a Web Speech API (Chrome/Edge/Safari); em outros navegadores o botão fica desabilitado e o texto continua disponível.
 - **Logotipo:** `public/logo.png` é a logo do CITi fornecida (fundo removido; resolução original pequena, 76×57 px — se tiver uma versão maior ou em SVG, substitua o arquivo).
-- **Biblioteca de grades do CIn:** modelos demonstrativos com horários de exemplo, não oficiais.
+- **Google Agenda:** exige credenciais OAuth próprias (Google Cloud); não testado sem elas. Exportar/importar `.ics` funciona sempre.
+- **Render gratuito:** o disco é efêmero; para persistir dados use disco/volume persistente.
 - O assistente de IA usa interpretação por regras em português (determinística), não um LLM; cobre os padrões de rotina descritos no desafio e correções por conversa, mas frases muito livres podem exigir reformulação.

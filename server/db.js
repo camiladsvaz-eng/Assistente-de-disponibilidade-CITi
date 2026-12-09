@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY, user_id INTEGER
 CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, action TEXT NOT NULL, detail TEXT DEFAULT '', created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS simulations(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, changes TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS evals(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, date TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, title TEXT NOT NULL DEFAULT 'Prova', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS invites(token_hash TEXT PRIMARY KEY, email TEXT NOT NULL, created_by INTEGER, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS gg_alerts(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'aberto', created_by INTEGER, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_notif_user ON notifications(user_id, read);
 CREATE INDEX IF NOT EXISTS ix_checkins_user ON checkins(user_id, week_start);
@@ -49,7 +51,7 @@ export const newToken = () => randomBytes(32).toString('hex');
 
 // ---- configurações de GG ----
 export const SETTING_DEFAULTS = {
-  citiPct: 0.75, minRegular: 20, minExam: 10, winStart: 420, winEnd: 1320,
+  citiPct: 0.75, minRegular: 20, minExam: 10, winStart: 480, winEnd: 1140, workDays: [0, 1, 2, 3, 4],
   semGreenMeet: 75, semYellowMeet: 60, semCoverGreen: 100, semCoverRed: 70, semDropWarn: 15, semDropCrit: 30, semConc: 60,
   reminderFreqDays: 3, agendaDeadlineDays: 3, outdatedDays: 30, riskDrop: 20,
   semesterStart: null, semesterEnd: null,

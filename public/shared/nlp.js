@@ -1,5 +1,8 @@
 // Interpretador de rotina em português (regras locais, sem serviço externo).
-import { CATS, DAYS, addDays, weekStart, merge, fmtTH, fmtH, dayIntervals } from './calc.js';
+import { CATS, DAYS, DEFAULTS, addDays, weekStart, merge, fmtTH, fmtH, dayIntervals } from './calc.js';
+const fmtMin = (m) => (m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m / 60}h`);
+const hmin = (m) => `${Math.floor(m / 60)}h`;
+const dayName = (d) => DAYS[d].toLowerCase() + (d < 5 ? '-feira' : '');
 
 const NUMW = { zero: 0, um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12, treze: 13, quatorze: 14, catorze: 14, quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19, vinte: 20, 'vinte e um': 21, 'vinte e uma': 21, 'vinte e dois': 22, 'vinte e duas': 22, 'vinte e tres': 23 };
 const W = Object.keys(NUMW).sort((a, b) => b.length - a.length).join('|');
@@ -51,11 +54,11 @@ function parseDays(s) {
   const days = new Set(); let rest = s;
   const rg = new RegExp(`(?:de\\s+)?${DAYRX}\\s+(?:a|ate)\\s+${DAYRX}`, 'g');
   rest = rest.replace(rg, (_, a, b) => { let i = DAYIDX[a]; const j = DAYIDX[b]; for (let k = 0; k < 7; k++) { days.add(i); if (i === j) break; i = (i + 1) % 7; } return ' '; });
-  if (/\b(todos os dias|todo dia|todo santo dia|diariamente|diario|diaria|todas as manhas|dia a dia)\b/.test(rest)) [0, 1, 2, 3, 4, 5, 6].forEach((d) => days.add(d));
+  if (/\b(todos os dias|todo dia|todo santo dia|diariamente|diario|diaria|todas as manhas|dia a dia|por dia|ao dia|cada dia)\b/.test(rest)) [0, 1, 2, 3, 4, 5, 6].forEach((d) => days.add(d));
   if (/\b(dias uteis|durante a semana|de segunda a sexta)\b/.test(rest)) [0, 1, 2, 3, 4].forEach((d) => days.add(d));
   if (/\bfins? de semana\b|\bfinais de semana\b/.test(rest)) { days.add(5); days.add(6); }
   for (const m of rest.matchAll(new RegExp(`\\b${DAYRX}\\b`, 'g'))) days.add(DAYIDX[m[1]]);
-  return { days: [...days].sort(), daily: /\b(todos os dias|todo dia|diariamente|diario|diaria)\b/.test(s) };
+  return { days: [...days].sort(), daily: /\b(todos os dias|todo dia|diariamente|diario|diaria|por dia|ao dia|cada dia)\b/.test(s) };
 }
 const catOf = (s) => {
   if (/\b(prova|provas|avaliacao|avaliacoes|exame|exames)\b/.test(s)) return 'prova';
@@ -71,6 +74,7 @@ const TITLE = (c, s) => c === 'aula' ? 'Aula' : c === 'estudo' ? 'Estudo' : c ==
 const DURRX = new RegExp(`\\b(?:(\\d+(?:[.,]\\d+)?)|(${W})(?:\\s+e\\s+(meia))?)\\s*(horas?|hrs?|minutos?|min)\\b|\\b(meia hora)\\b|(\\d{1,2}):(\\d{2})\\s*(?=h)`);
 function parseDuration(s) {
   if (/\bmeia hora\b/.test(s)) return 30;
+  const t = s.match(/(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])/); if (t && +t[1] <= 12) return +t[1] * 60 + +t[2]; // "1h30" vira 1:30
   const m = s.match(new RegExp(`\\b(?:(\\d+(?:[.,]\\d+)?)|(${W}))(?:\\s+(?:horas?|hrs?)\\s+e\\s+(\\d+)\\s*(?:min\\w*)?|\\s+horas?\\s+e\\s+meia|\\s+hora\\s+e\\s+meia)?\\s*(horas?|hrs?|minutos?|min)\\b`));
   if (!m) return null;
   let v = m[1] ? parseFloat(m[1].replace(',', '.')) : NUMW[m[2]];
@@ -92,7 +96,7 @@ const freeAt = (acts, d, s, e) => !merge(dayIntervals(acts, d, false, { all: tru
  * state: { proposal: Activity[], existing: Activity[], today: 'YYYY-MM-DD' }
  */
 export function parseRoutine(message, state = {}) {
-  const today = state.today; const assumptions = [], questions = [], reply = [];
+  const today = state.today; const cfg = { ...DEFAULTS, ...(state.cfg || {}) }; const assumptions = [], questions = [], reply = [];
   const text = norm(message);
   let proposal = (state.proposal || []).map((a) => ({ ...a }));
   const existing = state.existing || [];
@@ -180,18 +184,29 @@ export function parseRoutine(message, state = {}) {
       }
       assumptions.push(`Dividi ${fmtH(p.dur / 60)}h de deslocamento em ida (antes da primeira aula) e volta (após a última).`);
     } else {
-      const target = p.days.length ? p.days : (p.daily ? [0, 1, 2, 3, 4, 5, 6] : []);
-      if (!target.length) { questions.push(`Em quais dias você quer ${p.c === 'estudo' ? 'estudar' : 'reservar'} ${fmtH(p.dur / 60)}h?`); continue; }
-      const pref = [...Array(33).keys()].map((i) => 420 + i * 30).sort((a, b) => Math.abs(a - 1140) - Math.abs(b - 1140));
-      let placed = 0, none = [];
+      // "todos os dias" usa só os dias de trabalho (domingo é descanso e só entra se for citado)
+      const target = p.daily && (!p.days.length || p.days.length === 7) ? cfg.days : p.days;
+      if (!target.length) { questions.push(`Em quais dias você quer ${p.c === 'estudo' ? 'estudar' : 'reservar'} ${fmtMin(p.dur)}?`); continue; }
+      const label = TITLE(p.c, p.s).toLowerCase(); let placedAny = false; const short = [];
       for (const d of target) {
         const cur = all();
-        const st = pref.find((x) => x + p.dur <= 1380 && freeAt(cur, d, x, x + p.dur));
-        if (st == null) { none.push(DAYS[d]); continue; }
-        fresh.push({ day: d, start: st, end: st + p.dur, title: TITLE(p.c, p.s), category: p.c, src: 'ia' }); placed++;
+        const busy = merge(dayIntervals(cur, d, false, { all: true }));
+        const gaps = []; let c0 = cfg.winStart;
+        for (const [x, y] of busy) { if (y <= cfg.winStart || x >= cfg.winEnd) continue; if (x > c0) gaps.push([c0, Math.min(x, cfg.winEnd)]); c0 = Math.max(c0, y); }
+        if (c0 < cfg.winEnd) gaps.push([c0, cfg.winEnd]);
+        let need = p.dur; const mine = [];
+        // 1) um bloco contínuo, o mais próximo das 14h
+        const whole = gaps.filter(([x, y]) => y - x >= need).map(([x, y]) => { let st = Math.max(x, Math.min(840 - need / 2, y - need)); st = Math.round(st / 15) * 15; if (st < x) st = x; if (st + need > y) st = y - need; return st; }).sort((m, n) => Math.abs(m + need / 2 - 840) - Math.abs(n + need / 2 - 840));
+        if (whole.length) { mine.push([whole[0], whole[0] + need]); need = 0; }
+        else { // 2) encaixa em pedaços onde houver espaço livre (mín. 30 min)
+          for (const [x, y] of [...gaps].sort((m, n) => (n[1] - n[0]) - (m[1] - m[0]))) { if (need <= 0) break; const len = Math.min(need, Math.floor((y - x) / 15) * 15); if (len >= 30) { mine.push([x, x + len]); need -= len; } }
+          mine.sort((m, n) => m[0] - n[0]);
+        }
+        mine.forEach(([x, y]) => { fresh.push({ day: d, start: x, end: y, title: TITLE(p.c, p.s), category: p.c, src: 'ia' }); placedAny = true; });
+        if (need > 0) short.push([d, need]);
       }
-      if (placed) assumptions.push(`Você não informou o horário de ${TITLE(p.c, p.s).toLowerCase()}; sugeri os horários livres mais próximos das 19h. Edite se preferir.`);
-      if (none.length) questions.push(`Não encontrei espaço livre de ${fmtH(p.dur / 60)}h em: ${none.join(', ')}.`);
+      if (placedAny) assumptions.push(`Você não informou o horário de ${label}; encaixei nos horários livres (${hmin(cfg.winStart)}–${hmin(cfg.winEnd)}, segunda a sexta). Edite se preferir.`);
+      if (short.length) questions.push(`Faltou ${short.map(([d, n]) => `${fmtMin(n)} na ${dayName(d)}`).join(', ')} para completar ${fmtMin(p.dur)} de ${label} por dia. Libere espaço na agenda ou reduza a meta.`);
     }
   }
   proposal.push(...fresh);
