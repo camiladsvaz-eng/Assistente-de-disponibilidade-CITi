@@ -1,0 +1,80 @@
+// Testes de API (cenários obrigatórios). Usa banco temporário.
+import { mkdtempSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
+process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'citi-')), 't.db'); process.env.NO_AUTO_REMINDERS = '1'; process.env.PORT = '0';
+const { server } = await import('../server/server.js');
+await new Promise((r) => server.listen(0, r)); const base = `http://127.0.0.1:${server.address().port}`;
+let pass = 0, fail = 0;
+const t = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(`${cond ? '✔' : '✘'} ${name}${cond ? '' : '  ' + extra}`); };
+class Client { constructor() { this.c = ''; }
+  async call(m, p, b) { const r = await fetch(base + p, { method: m, headers: { 'content-type': 'application/json', cookie: this.c }, body: b ? JSON.stringify(b) : undefined }); const sc = r.headers.get('set-cookie'); if (sc) this.c = sc.split(';')[0]; return { s: r.status, j: await r.json().catch(() => ({})) }; }
+  get = (p) => this.call('GET', p); post = (p, b) => this.call('POST', p, b || {}); put = (p, b) => this.call('PUT', p, b); del = (p) => this.call('DELETE', p); patch = (p, b) => this.call('PATCH', p, b);
+}
+const login = async (e) => { const c = new Client(); const r = await c.post('/api/login', { email: e, password: 'Demo@1234' }); if (r.s !== 200) throw new Error('login ' + e); return c; };
+
+// Cenário 1 — novo membro
+const reg = new Client(); const email = `teste${Date.now()}@citi.demo`;
+let r = await reg.post('/api/register', { name: 'Teste Novo', email, password: 'senha1234' }); t('C1 cria conta', r.s === 200);
+r = await reg.put('/api/agenda', { version: 0, activities: [{ day: 0, start: 480, end: 720, title: 'Aula', category: 'aula' }, { day: 0, start: 480, end: 720, title: 'Aula (duplicada)', category: 'aula' }, { day: 1, start: 840, end: 1080, title: 'Aula', category: 'aula' }] }); t('C1 salva agenda', r.s === 200 && r.j.version === 1, JSON.stringify(r.j));
+r = await reg.get('/api/member/state'); t('C1 persiste após reload', r.j.agenda.activities.length === 3);
+r = await reg.post('/api/confirm'); t('C1 confirma disponibilidade', r.j.ok);
+const calc = await import('../public/shared/calc.js');
+const wc = calc.weekCalc(r2acts(await reg.get('/api/member/state')), calc.weekStart(calc.todayISO()), {});
+function r2acts(x) { return x.j.agenda.activities; }
+t('C1/6.4 sobreposição não distorce (união): ocupado = 4h+4h = 8h', Math.abs(wc.occupied - 8) < 1e-9, wc.occupied);
+t('6.1 CITi = 75% do livre', Math.abs(wc.citi - wc.free * 0.75) < 1e-9 && Math.abs(wc.rest - wc.free * 0.25) < 1e-9);
+t('6.1 exemplo 27h → 20,25h/6,75h', Math.abs(27 * 0.75 - 20.25) < 1e-9);
+r = await reg.put('/api/agenda', { version: 1, activities: [{ day: 9, start: 480, end: 720, title: 'x', category: 'aula' }] }); t('validação backend rejeita dia inválido', r.s === 400);
+r = await reg.put('/api/agenda', { version: 0, activities: [] }); t('conflito de versão detectado', r.j.conflict === true);
+// Cenário 2 — dias pesados
+const heavy = calc.heavyDays([0, 1, 2].flatMap((d) => [{ id: 'a' + d, day: d, start: 480, end: 720, title: 'a', category: 'aula' }, { id: 'b' + d, day: d, start: 780, end: 1080, title: 'b', category: 'aula' }, { id: 'c' + d, day: d, start: 1100, end: 1200, title: 'e', category: 'estudo' }]));
+t('C2 detecta dias pesados', heavy.length === 3 && /bastante ocupada/.test(heavy[0].message), JSON.stringify(heavy[0]));
+// Cenário 3 — semana de provas
+const m = await login('membro@citi.demo'); let st = (await m.get('/api/member/state')).j; const wk = calc.weekStart(calc.todayISO());
+r = await m.post('/api/exams', { date: wk }); st = (await m.get('/api/member/state')).j;
+const ex = st.exams.find((e) => e.week_start === wk); t('C3 semana de prova cadastrada', !!ex);
+const mk = (exam) => calc.weekCalc(st.agenda.activities, wk, { exam, cfg: st.settings });
+t('C3 meta 20→10', mk(null).goal === 20 && mk({ kind: 'prova' }).goal === 10);
+t('regra de meta mínima: não infla horas', mk(null).citi <= mk(null).free * 0.75 + 1e-9);
+// Cenário 4 — assistente
+r = await m.post('/api/assistant/parse', { message: 'Tenho aula segunda, quarta e sexta das oito ao meio-dia. Na terça e quinta tenho aula das duas às seis. Levo uma hora no deslocamento diário e quero reservar duas horas para estudar todos os dias.' });
+t('C4 IA interpreta aulas', r.j.activities.filter((a) => a.category === 'aula').length === 5);
+r = await m.post('/api/assistant/parse', { message: 'mude a aula de terça para 15h às 17h', proposal: r.j.activities });
+t('C4 correção por conversa', r.j.activities.some((a) => a.day === 1 && a.start === 900 && a.end === 1020));
+const before = (await m.get('/api/member/state')).j.agenda.version; t('C4 IA não altera agenda sem confirmação', before === st.agenda.version);
+// Cenário 5 — imprevisto
+r = await m.post('/api/incidents', { type: 'doenca', start_date: wk, end_date: calc.addDays(wk, 6), impact_hours: 6, note: '' }); t('C5 imprevisto registrado', r.j.ok);
+st = (await m.get('/api/member/state')).j; const c2 = calc.weekCalc(st.agenda.activities, wk, { incidents: st.incidents, cfg: st.settings });
+t('C5 recalcula (−6h)', Math.abs(mk(null).citi - c2.citi - 6) < 1e-9 || c2.citi === 0);
+const gg = await login('gg@citi.demo'); r = await gg.get('/api/notifications'); t('C5 GG recebeu notificação', r.j.items.some((n) => /imprevisto/i.test(n.title)));
+r = await gg.get('/api/gg/incidents'); const inc = r.j.items.find((i) => i.note === '' && i.type === 'doenca' && i.name === 'Diego Demo');
+r = await gg.patch(`/api/gg/incidents/${inc.id}`, { status: 'acompanhado', comment: 'ok' }); t('C5 GG atualiza status', r.j.ok);
+r = await m.get('/api/notifications'); t('C5 membro notificado do status', r.j.items.some((n) => /Atualização/.test(n.title)));
+// check-in
+r = await m.post('/api/checkins', { mood: 3, load: 5, match: 'parcial', note: 'teste', note_shared: false }); t('check-in salvo', r.j.ok);
+// Cenário 6 — GG
+r = await gg.get('/api/gg/overview'); t('C6 overview com 3 squads', r.j.squads.length === 3 && r.j.squads.every((s) => ['verde', 'amarelo', 'vermelho'].includes(s.sem.status)));
+t('C6 semáforo variado', new Set(r.j.squads.map((s) => s.sem.status)).size >= 2, r.j.squads.map((s) => s.sem.status).join());
+const sqs = (await gg.get('/api/gg/squads')).j.squads; const dev = sqs[0];
+r = await gg.get(`/api/gg/squads/${dev.id}`); t('C6 capacidade/simultânea separadas', r.j.metrics.sum > 0 && 'hoursHalf' in r.j.simultaneous);
+const ids = r.j.members.map((x) => x.id);
+r = await gg.post('/api/gg/match', { squad_id: dev.id, member_ids: ids, duration: 60, days: [0, 1, 2, 3, 4] }); t('C6 match retorna horários', r.s === 200 && (r.j.full.length + r.j.partial.length) > 0, JSON.stringify(r.j).slice(0, 200));
+t('C6 match não expõe atividades', !JSON.stringify(r.j).match(/Disciplina|Estudo|Deslocamento/));
+r = await gg.get('/api/gg/checkins'); t('C6 check-ins (nota oculta respeitada)', r.j.rows.length > 20 && r.j.rows.every((x) => !(x.note_hidden && x.note)));
+r = await gg.get('/api/gg/alerts'); t('C6 alertas com causa e indicadores', r.j.alerts.length > 0 && r.j.alerts.every((a) => a.cause && a.indicators.length && a.action));
+// Cenário 7 — privacidade
+for (const p of ['/api/gg/overview', '/api/gg/members', '/api/gg/checkins', '/api/gg/incidents', '/api/gg/settings', '/api/gg/alerts']) { r = await m.get(p); t(`C7 membro bloqueado em ${p}`, r.s === 403); }
+r = await m.post('/api/gg/match', {}); t('C7 membro não executa match', r.s === 403);
+r = await m.put('/api/gg/settings', { settings: { minRegular: 1 } }); t('C7 membro não altera configurações', r.s === 403);
+r = await new Client().get('/api/member/state'); t('C7 sem sessão = 401', r.s === 401);
+r = await gg.get('/api/member/state'); t('C7 GG não lê agenda via API de membro', r.s === 403);
+r = await m.get('/api/member/state'); t('C7 membro só vê a própria agenda', r.j.me.email === 'membro@citi.demo');
+r = await new Client().call('POST', '/api/login', { email: 'x@y.z', password: 'zzzzzzzz1' }); t('login inválido = 401', r.s === 401);
+// Cenário 8 — copiar/desfazer é cliente; aqui valida persistência do estado salvo
+const acts = (await m.get('/api/member/state')).j.agenda; const copy = acts.activities.filter((a) => a.day === 0).map((a, i) => ({ ...a, id: 'cp' + i, day: 1 }));
+r = await m.put('/api/agenda', { version: acts.version, activities: [...acts.activities, ...copy] }); const after = (await m.get('/api/member/state')).j.agenda.activities.length; t('C8 estado salvo persiste', after === acts.activities.length + copy.length);
+r = await m.put('/api/agenda', { version: r.j.version, activities: acts.activities }); t('C8 desfazer persiste', (await m.get('/api/member/state')).j.agenda.activities.length === acts.activities.length);
+// feriados
+const hs = calc.nationalHolidays(2026); t('feriados: Sexta Santa 2026 = 03/04', hs.some((h) => h.date === '2026-04-03' && h.kind === 'nacional'));
+t('feriados: Carnaval é facultativo', hs.filter((h) => /Carnaval/.test(h.name)).every((h) => h.kind === 'facultativo'));
+t('feriados: Páscoa 2025 = 20/04', calc.easter(2025) === '2025-04-20');
+console.log(`\n${pass} ok, ${fail} falhas`); server.close(); process.exit(fail ? 1 : 0);

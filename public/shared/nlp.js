@@ -1,0 +1,224 @@
+// Interpretador de rotina em português (regras locais, sem serviço externo).
+import { CATS, DAYS, addDays, weekStart, merge, fmtTH, fmtH, dayIntervals } from './calc.js';
+
+const NUMW = { zero: 0, um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12, treze: 13, quatorze: 14, catorze: 14, quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19, vinte: 20, 'vinte e um': 21, 'vinte e uma': 21, 'vinte e dois': 22, 'vinte e duas': 22, 'vinte e tres': 23 };
+const W = Object.keys(NUMW).sort((a, b) => b.length - a.length).join('|');
+const TT = `(?:meiodia|meianoite|\\d{1,2}(?::\\d{2})?|(?:${W})(?:\\s+e\\s+(?:meia|quinze|trinta|quarenta e cinco))?)(?:\\s*horas?)?(?:\\s+da\\s+(?:manha|tarde|noite|madrugada))?`;
+const RANGE = new RegExp(`\\b(?:(?:das?|de|entre(?:\\s+as)?)\\s+)?(?<![\\d:])(${TT})\\s*(?:\\bas\\b|\\ba\\b|\\bao\\b|\\bate\\b(?:\\s+as|\\s+o|\\s+a)?|-|–|\\be\\b)\\s*(?:\\bas\\b\\s*)?(${TT})(?![\\d:])`, 'g');
+
+const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .replace(/meio[\s-]*dia/g, 'meiodia').replace(/meia[\s-]*noite/g, 'meianoite')
+  .replace(/(\d)\s*h\s*(\d{2})/g, '$1:$2').replace(/(\d)\s*h\b/g, '$1:00').replace(/(\d)\s*hs\b/g, '$1:00')
+  .replace(/-feira/g, '').replace(/\s+/g, ' ').trim();
+
+function parseTok(tok) {
+  let t = tok.trim(); let period = null;
+  const pm = t.match(/\s+da\s+(manha|tarde|noite|madrugada)$/); if (pm) { period = pm[1]; t = t.slice(0, pm.index); }
+  t = t.replace(/\s*horas?$/, '');
+  if (t === 'meiodia') return { m: 720, fixed: true };
+  if (t === 'meianoite') return { m: 0, fixed: true, midnight: true };
+  let h, min = 0, hasMin = false;
+  const d = t.match(/^(\d{1,2})(?::(\d{2}))?$/);
+  if (d) { h = +d[1]; min = d[2] ? +d[2] : 0; hasMin = !!d[2]; }
+  else {
+    const w = t.match(new RegExp(`^(${W})(?:\\s+e\\s+(meia|quinze|trinta|quarenta e cinco))?$`)); if (!w) return null;
+    h = NUMW[w[1]]; min = { meia: 30, trinta: 30, quinze: 15, 'quarenta e cinco': 45 }[w[2]] || 0;
+  }
+  if (h > 24 || min > 59) return null;
+  return { m: h * 60 + min, h, period, raw12: h <= 12 };
+}
+const resolveStart = (p, ass, ctxTxt) => {
+  if (p.fixed || !p.raw12) return p.m;
+  let h = p.h;
+  if (p.period === 'tarde' || p.period === 'noite') { if (h < 12) h += 12; }
+  else if (p.period === 'manha' || p.period === 'madrugada') { if (h === 12) h = 0; }
+  else if (h >= 1 && h <= 6) { h += 12; ass.push(`Entendi "${fmtTH(p.m)}" como ${fmtTH(h * 60 + (p.m % 60))} (tarde). Corrija se for de madrugada.`); }
+  return h * 60 + (p.m % 60);
+};
+const resolveEnd = (p, start, ass) => {
+  if (p.midnight) return start < 1440 ? 1440 : start + 1;
+  if (p.fixed || !p.raw12) { let e = p.m; if (e <= start) e += 1440; return e; }
+  let e = p.m; const mm = e % 60; let h = p.h;
+  if (p.period === 'tarde' || p.period === 'noite') { if (h < 12) h += 12; e = h * 60 + mm; }
+  else if (p.period === 'manha') { e = (h % 12) * 60 + mm; if (h === 12) e = 720 + mm; }
+  if (e <= start) { if (e + 720 > start && e < 720) { e += 720; } else e += 1440; }
+  return e;
+};
+
+const DAYRX = '(segunda|terca|quarta|quinta|sexta|sabado|domingo)s?';
+const DAYIDX = { segunda: 0, terca: 1, quarta: 2, quinta: 3, sexta: 4, sabado: 5, domingo: 6 };
+function parseDays(s) {
+  const days = new Set(); let rest = s;
+  const rg = new RegExp(`(?:de\\s+)?${DAYRX}\\s+(?:a|ate)\\s+${DAYRX}`, 'g');
+  rest = rest.replace(rg, (_, a, b) => { let i = DAYIDX[a]; const j = DAYIDX[b]; for (let k = 0; k < 7; k++) { days.add(i); if (i === j) break; i = (i + 1) % 7; } return ' '; });
+  if (/\b(todos os dias|todo dia|todo santo dia|diariamente|diario|diaria|todas as manhas|dia a dia)\b/.test(rest)) [0, 1, 2, 3, 4, 5, 6].forEach((d) => days.add(d));
+  if (/\b(dias uteis|durante a semana|de segunda a sexta)\b/.test(rest)) [0, 1, 2, 3, 4].forEach((d) => days.add(d));
+  if (/\bfins? de semana\b|\bfinais de semana\b/.test(rest)) { days.add(5); days.add(6); }
+  for (const m of rest.matchAll(new RegExp(`\\b${DAYRX}\\b`, 'g'))) days.add(DAYIDX[m[1]]);
+  return { days: [...days].sort(), daily: /\b(todos os dias|todo dia|diariamente|diario|diaria)\b/.test(s) };
+}
+const catOf = (s) => {
+  if (/\b(prova|provas|avaliacao|avaliacoes|exame|exames)\b/.test(s)) return 'prova';
+  if (/\b(desloc\w*|onibus|metro|trajeto|transporte|ida e volta|viagem|caminho)\b/.test(s)) return 'deslocamento';
+  if (/\b(estud\w*|revisar|revisao|monitoria)\b/.test(s)) return 'estudo';
+  if (/\b(aula|aulas|disciplina|disciplinas|cadeira|faculdade|universidade|turma|laboratorio|lab)\b/.test(s)) return 'aula';
+  if (/\b(estagio|trabalho|trabalhar|emprego|freela\w*|servico)\b/.test(s)) return 'outro';
+  if (/\b(academia|treino|consulta|terapia|medic\w*|igreja|curso|ingles|pessoal|almoco|familia|futebol)\b/.test(s)) return 'pessoal';
+  if (/\bciti\b/.test(s)) return 'citi';
+  return null;
+};
+const TITLE = (c, s) => c === 'aula' ? 'Aula' : c === 'estudo' ? 'Estudo' : c === 'deslocamento' ? 'Deslocamento' : /estagio/.test(s) ? 'Estágio' : /trabalh|emprego/.test(s) ? 'Trabalho' : /academia|treino/.test(s) ? 'Academia' : /consulta|terapia|medic/.test(s) ? 'Consulta' : c === 'citi' ? 'CITi' : c === 'pessoal' ? 'Compromisso pessoal' : 'Compromisso';
+const DURRX = new RegExp(`\\b(?:(\\d+(?:[.,]\\d+)?)|(${W})(?:\\s+e\\s+(meia))?)\\s*(horas?|hrs?|minutos?|min)\\b|\\b(meia hora)\\b|(\\d{1,2}):(\\d{2})\\s*(?=h)`);
+function parseDuration(s) {
+  if (/\bmeia hora\b/.test(s)) return 30;
+  const m = s.match(new RegExp(`\\b(?:(\\d+(?:[.,]\\d+)?)|(${W}))(?:\\s+(?:horas?|hrs?)\\s+e\\s+(\\d+)\\s*(?:min\\w*)?|\\s+horas?\\s+e\\s+meia|\\s+hora\\s+e\\s+meia)?\\s*(horas?|hrs?|minutos?|min)\\b`));
+  if (!m) return null;
+  let v = m[1] ? parseFloat(m[1].replace(',', '.')) : NUMW[m[2]];
+  const unit = m[4];
+  let mins = /^min/.test(unit) ? v : v * 60;
+  if (/e meia/.test(m[0])) mins += 30;
+  if (m[3]) mins += +m[3];
+  return Math.round(mins);
+}
+const CLAUSE_SPLIT = /\s+(?:e|mas|porem)\s+(?=(?:quero|vou|tenho|levo|preciso|gostaria|estudo|trabalho|faco|tambem|pretendo|reservo)\b)/;
+const place = (acts, c) => { // procura espaço
+  const taken = (d) => merge(dayIntervals(acts, d, false, { all: true }));
+  return taken;
+};
+const freeAt = (acts, d, s, e) => !merge(dayIntervals(acts, d, false, { all: true })).some(([a, b]) => a < e && b > s);
+
+/**
+ * parseRoutine(message, state) -> { activities, examWeeks, incidents, questions, assumptions, replyLines, mode }
+ * state: { proposal: Activity[], existing: Activity[], today: 'YYYY-MM-DD' }
+ */
+export function parseRoutine(message, state = {}) {
+  const today = state.today; const assumptions = [], questions = [], reply = [];
+  const text = norm(message);
+  let proposal = (state.proposal || []).map((a) => ({ ...a }));
+  const existing = state.existing || [];
+  const out = { examWeeks: [], incidents: [], questions, assumptions, reply, mode: 'add' };
+
+  // --- correções por conversa ---
+  const cmd = text.match(/^(?:por favor[, ]*)?(remov\w*|tir\w*|exclu\w*|apag\w*|delet\w*|cancel\w*|mud\w*|alter\w*|troc\w*|ajust\w*|corrig\w*|mov\w*|pass\w*)\b/);
+  if (cmd && proposal.length) {
+    const del = /^(remov|tir|exclu|apag|delet|cancel)/.test(cmd[1]);
+    const c = catOf(text); const { days } = parseDays(text);
+    const match = (a) => (!c || a.category === c) && (!days.length || days.includes(a.day));
+    if (del) {
+      const n = proposal.filter(match).length;
+      if (!c && !days.length) { questions.push('O que devo remover? Diga a categoria (aula, estudo, deslocamento) e/ou o dia.'); }
+      else { proposal = proposal.filter((a) => !match(a)); reply.push(`Removi ${n} bloco(s) da proposta.`); out.mode = 'remove'; }
+    } else {
+      RANGE.lastIndex = 0; const r = RANGE.exec(text.replace(/\bpara\b/g, 'as'));
+      const dur = parseDuration(text.replace(RANGE, ' '));
+      if (r) {
+        const a = parseTok(r[1]), b = parseTok(r[2]);
+        if (a && b) { const s = resolveStart(a, assumptions), e = resolveEnd(b, s, assumptions); let n = 0; proposal.forEach((x) => { if (match(x)) { x.start = s; x.end = e; n++; } }); reply.push(`Ajustei ${n} bloco(s) para ${fmtTH(s)}–${fmtTH(e)}.`); out.mode = 'edit'; }
+      } else if (dur && c) {
+        let n = 0; proposal.forEach((x) => { if (match(x)) { x.end = x.start + dur; n++; } }); reply.push(`Ajustei a duração de ${n} bloco(s) para ${fmtH(dur / 60)}h.`); out.mode = 'edit';
+      } else questions.push('Não entendi a correção. Exemplo: "mude a aula de terça para 15h às 17h" ou "remova o estudo de sexta".');
+    }
+    out.activities = proposal; return out;
+  }
+
+  // --- interpretação ---
+  const sentences = text.split(/[.;!?\n]+/).map((s) => s.trim()).filter(Boolean);
+  const clauses = sentences.flatMap((s) => s.split(CLAUSE_SPLIT));
+  const examCtx = { weekRef: null }; let lastDays = [];
+  const pending = []; // durações a posicionar
+  const fresh = [];
+  for (const raw of clauses) {
+    let s = raw; const c = catOf(s); const dd = parseDays(s);
+    const days = dd.days.length ? dd.days : [];
+    // semana de provas / indisponibilidade
+    if (c === 'prova') {
+      const ref = /\b(proxima semana|semana que vem|semana seguinte)\b/.test(s) ? 1 : /\b(esta semana|essa semana|nesta semana|desta semana)\b/.test(s) ? 0 : null;
+      const base = weekStart(today); const ws = addDays(base, (ref ?? 1) * 7);
+      if (ref == null) assumptions.push('Você não disse qual semana; considerei a próxima semana.');
+      if (!out.examWeeks.some((e) => e.week === ws)) out.examWeeks.push({ week: ws, kind: 'prova' });
+      const blocked = /\b(nao (vou|consigo|posso)|sem condicoes|indisponivel|nao da)\b.*\b(trabalh|citi|dedic|ajud|particip)|\b(nao (vou|consigo|posso))\b/.test(s);
+      if (blocked && days.length) {
+        const s0 = addDays(ws, Math.min(...days)), e0 = addDays(ws, Math.max(...days));
+        out.incidents.push({ type: 'prova', start_date: s0, end_date: e0, days, note: `Provas em ${days.map((d) => DAYS[d]).join(', ')}; indisponível para o CITi nesses dias.` });
+      } else if (blocked) questions.push('Em quais dias você não conseguirá trabalhar no CITi?');
+      if (days.length) lastDays = days;
+      continue;
+    }
+    if (!c && !/\d|\bmeiodia\b/.test(s)) continue;
+    // faixas de horário
+    const ranges = []; RANGE.lastIndex = 0; let m;
+    const sNoRange = s.replace(RANGE, (full, a, b) => { const x = parseTok(a), y = parseTok(b); if (x && y) { const st = resolveStart(x, assumptions); ranges.push([st, resolveEnd(y, st, assumptions)]); return ' '; } return full; });
+    const useDays = days.length ? days : (ranges.length ? lastDays : []);
+    if (ranges.length) {
+      if (!useDays.length) { questions.push(`Em quais dias da semana acontece "${raw.slice(0, 60)}"?`); continue; }
+      const cat = c || 'outro'; if (!c) assumptions.push(`Não identifiquei o tipo de "${raw.slice(0, 50)}"; classifiquei como "Outro".`);
+      for (const d of useDays) for (const [st, en] of ranges) fresh.push({ day: d, start: st, end: en, title: TITLE(cat, s), category: cat, src: 'ia' });
+      lastDays = useDays; continue;
+    }
+    const dur = parseDuration(sNoRange);
+    if (c && dur && (c === 'deslocamento' || c === 'estudo' || c === 'pessoal' || c === 'outro' || c === 'aula')) {
+      pending.push({ c, dur, days, daily: dd.daily, s });
+      if (days.length) lastDays = days; continue;
+    }
+    if (c) questions.push(`Faltou o horário para "${TITLE(c, s)}". Informe, por exemplo, "das 14h às 16h" ou a duração.`);
+  }
+
+  const all = () => [...existing.filter((a) => !fresh.some((f) => f.id === a.id)), ...proposal, ...fresh];
+  for (const p of pending) {
+    const classDays = (arr) => [...new Set(arr.filter((a) => a.category === 'aula').map((a) => a.day))].sort();
+    if (p.c === 'deslocamento') {
+      const pool = [...proposal, ...fresh]; const cdays = classDays(pool.length ? pool : existing);
+      const target = p.days.length && !p.daily ? p.days : cdays;
+      if (!target.length) { questions.push('Em quais dias você se desloca? Cadastre as aulas primeiro ou cite os dias.'); continue; }
+      const half = Math.round(p.dur / 2 / 5) * 5;
+      for (const d of target) {
+        const cls = [...pool, ...existing].filter((a) => a.category === 'aula' && a.day === d);
+        if (!cls.length) { assumptions.push(`${DAYS[d]} não tem aulas; não adicionei deslocamento.`); continue; }
+        const first = Math.min(...cls.map((a) => a.start)), last = Math.max(...cls.map((a) => a.end));
+        fresh.push({ day: d, start: Math.max(0, first - half), end: first, title: 'Deslocamento (ida)', category: 'deslocamento', src: 'ia' });
+        fresh.push({ day: d, start: last, end: last + (p.dur - half), title: 'Deslocamento (volta)', category: 'deslocamento', src: 'ia' });
+      }
+      assumptions.push(`Dividi ${fmtH(p.dur / 60)}h de deslocamento em ida (antes da primeira aula) e volta (após a última).`);
+    } else {
+      const target = p.days.length ? p.days : (p.daily ? [0, 1, 2, 3, 4, 5, 6] : []);
+      if (!target.length) { questions.push(`Em quais dias você quer ${p.c === 'estudo' ? 'estudar' : 'reservar'} ${fmtH(p.dur / 60)}h?`); continue; }
+      const pref = [...Array(33).keys()].map((i) => 420 + i * 30).sort((a, b) => Math.abs(a - 1140) - Math.abs(b - 1140));
+      let placed = 0, none = [];
+      for (const d of target) {
+        const cur = all();
+        const st = pref.find((x) => x + p.dur <= 1380 && freeAt(cur, d, x, x + p.dur));
+        if (st == null) { none.push(DAYS[d]); continue; }
+        fresh.push({ day: d, start: st, end: st + p.dur, title: TITLE(p.c, p.s), category: p.c, src: 'ia' }); placed++;
+      }
+      if (placed) assumptions.push(`Você não informou o horário de ${TITLE(p.c, p.s).toLowerCase()}; sugeri os horários livres mais próximos das 19h. Edite se preferir.`);
+      if (none.length) questions.push(`Não encontrei espaço livre de ${fmtH(p.dur / 60)}h em: ${none.join(', ')}.`);
+    }
+  }
+  proposal.push(...fresh);
+  // limpar duplicatas exatas
+  const seen = new Set(); proposal = proposal.filter((a) => { const k = [a.day, a.start, a.end, a.title].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
+  if (fresh.length) reply.push(`Identifiquei ${fresh.length} bloco(s) de agenda.`);
+  if (out.examWeeks.length) reply.push(`Identifiquei semana de provas (${out.examWeeks.map((e) => e.week).join(', ')}): a meta cai de 20h para 10h.`);
+  if (out.incidents.length) reply.push('Preparei a comunicação de imprevisto para GG (dias sem condições de trabalhar).');
+  if (!fresh.length && !out.examWeeks.length && !questions.length) questions.push('Não consegui identificar horários. Tente algo como: "Tenho aula segunda e quarta das 8h às 12h".');
+  out.activities = proposal;
+  return out;
+}
+
+/** Importação de grade a partir de texto colado (SIGAA, PDF copiado, planilha). Uma disciplina por linha. */
+export function parseScheduleText(raw) {
+  const rows = []; const errors = [];
+  for (const line0 of String(raw).split(/\n+/)) {
+    const line = norm(line0); if (line.length < 4) continue;
+    const orig = line0.trim();
+    const dd = parseDays(line.replace(/\b(seg|ter|qua|qui|sex|sab|dom)\b/g, (x) => ({ seg: 'segunda', ter: 'terca', qua: 'quarta', qui: 'quinta', sex: 'sexta', sab: 'sabado', dom: 'domingo' }[x])));
+    const ranges = []; const ass = []; RANGE.lastIndex = 0;
+    line.replace(RANGE, (f, a, b) => { const x = parseTok(a), y = parseTok(b); if (x && y) { const st = resolveStart(x, ass); ranges.push([st, resolveEnd(y, st, ass)]); } return f; });
+    if (!dd.days.length || !ranges.length) { errors.push(orig); continue; }
+    let name = orig.split(/\s[-–—|;]\s|\s{2,}|\t|,\s*(?=\w+\s*\d)/)[0].replace(/\b(seg|ter|qua|qui|sex|s[aá]b|dom)\w*.*$/i, '').replace(/\d{1,2}[:h].*$/, '').trim() || 'Disciplina';
+    const loc = (orig.match(/(?:sala|local|lab|bloco|CIn|E\d{3}|[A-Z]\d{3})\s*[\w-]*/i) || [''])[0].trim();
+    for (const d of dd.days) for (const [s, e] of ranges) rows.push({ day: d, start: s, end: e, title: name.slice(0, 80), place: loc.slice(0, 60), category: 'aula' });
+  }
+  return { rows, errors };
+}
+export { CATS };

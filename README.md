@@ -1,0 +1,52 @@
+# Simulador de Disponibilidade CITi
+
+Aplicação web full-stack (Node.js + SQLite + frontend em JavaScript puro, **sem dependências npm**) para calcular a disponibilidade dos membros do CITi e dar à área de Gente e Gestão (GG) uma visão organizacional respeitando a privacidade.
+
+## Rodar localmente
+```bash
+node --version   # 22.13 ou superior (usa node:sqlite embutido)
+npm start        # http://localhost:3000  (cria o banco e os dados de demonstração na primeira execução)
+npm test         # 46 testes de API (cenários 1–8 do desafio) usando banco temporário
+node tests/ui_smoke.mjs   # navega por todas as telas em Edge/Chrome headless e falha se houver erro de console
+```
+
+## Contas de demonstração (dados 100% fictícios; senha `Demo@1234`)
+| Perfil | E-mail |
+|---|---|
+| GG (administrador) | `gg@citi.demo` |
+| Membro com agenda cheia | `membro@citi.demo` |
+| Novo membro (agenda vazia) | `novo@citi.demo` |
+
+A base traz 3 squads (21 membros), agendas variadas, semanas de prova, check-ins, imprevistos e alertas. Os botões de acesso rápido aparecem na tela de login enquanto `DEMO_MODE` não for `false`.
+
+## Variáveis de ambiente
+| Variável | Padrão | Função |
+|---|---|---|
+| `PORT` | 3000 | Porta HTTP |
+| `DB_PATH` | `./data/citi.db` | Arquivo SQLite (use um volume persistente em produção) |
+| `DEMO_MODE` | ligado | `false` desliga seed de demonstração, credenciais na tela e exibição do link de redefinição de senha |
+| `COOKIE_SECURE` | — | `true` marca o cookie de sessão como Secure (atrás de HTTPS) |
+| `ANTHROPIC_API_KEY` | — | Opcional. Habilita a leitura de PDF/imagem da grade (OCR com IA). Modelo via `ANTHROPIC_MODEL` |
+
+## Publicação
+Há um `Dockerfile` (Node 24, volume `/data`). Em qualquer plataforma com Docker (Railway, Render, Fly.io…): suba o repositório, monte um volume em `/data` e defina `DEMO_MODE=true` para a avaliação. **O deploy não foi feito por este ambiente** (exige conta/credenciais na plataforma).
+
+## Arquitetura
+- `public/shared/calc.js`: motor de cálculo único usado pelo servidor e pelo navegador (75%/25%, metas 20h/10h, feriados nacionais fixos e móveis, dias pesados, janelas livres, planejador, recomendador, semáforo).
+- `public/shared/nlp.js`: interpretador de rotina em português (texto e voz transcrita) e de grades coladas.
+- `server/`: API HTTP (`server.js`), SQLite (`db.js`), agregações de GG (`analytics.js`), seed (`seed.js`), biblioteca demonstrativa do CIn (`library.js`).
+- `public/js/`: SPA (`app.js`, `member.js`, `gg.js`, `core.js`).
+
+## Segurança e privacidade
+- Autenticação por e-mail/senha (scrypt com salt), sessão em cookie HttpOnly/SameSite, limite de tentativas de login, CSP e demais cabeçalhos.
+- **RBAC no backend:** cada rota declara o papel exigido; rotas `/api/gg/*` retornam 403 para membros, e as rotas de membro só leem/gravam dados do usuário da sessão (nunca recebem um `user_id`). Testado em `tests/run.js` (cenário 7). *Observação honesta:* SQLite não possui Row-Level Security; a autorização é aplicada na camada de API/consultas, e não por políticas do banco.
+- GG recebe apenas números, status e janelas livres. O match de horários usa só intervalos livres e nunca revela o que ocupa os horários indisponíveis. Texto livre do check-in só é visível a GG se o membro o compartilhar.
+- Validação no frontend e no backend (atividades, datas, impacto, senhas etc.).
+
+## Limitações conhecidas (sem simulações)
+- **OCR de PDF/imagem** só funciona com `ANTHROPIC_API_KEY` (não testado sem chave real). Alternativa funcional sempre disponível: colar o texto da grade, com tela de conferência obrigatória.
+- **E-mail:** não há SMTP; lembretes e confirmações vão para a central de notificações. A recuperação de senha mostra o link na tela apenas em `DEMO_MODE`; fora dele o link vai para o log do servidor.
+- **Voz** usa a Web Speech API (Chrome/Edge/Safari); em outros navegadores o botão fica desabilitado e o texto continua disponível.
+- **Logotipo:** `public/logo.svg` é um wordmark provisório. Substitua pelo arquivo oficial do CITi, sem alterar proporções.
+- **Biblioteca de grades do CIn:** modelos demonstrativos com horários de exemplo, não oficiais.
+- O assistente de IA usa interpretação por regras em português (determinística), não um LLM; cobre os padrões de rotina descritos no desafio e correções por conversa, mas frases muito livres podem exigir reformulação.
