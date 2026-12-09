@@ -47,6 +47,6 @@ Há um `Dockerfile` (Node 24, volume `/data`). Em qualquer plataforma com Docker
 - **OCR de PDF/imagem** só funciona com `ANTHROPIC_API_KEY` (não testado sem chave real). Alternativa funcional sempre disponível: colar o texto da grade, com tela de conferência obrigatória.
 - **E-mail:** não há SMTP; lembretes e confirmações vão para a central de notificações. A recuperação de senha mostra o link na tela apenas em `DEMO_MODE`; fora dele o link vai para o log do servidor.
 - **Voz** usa a Web Speech API (Chrome/Edge/Safari); em outros navegadores o botão fica desabilitado e o texto continua disponível.
-- **Logotipo:** `public/logo.svg` é um wordmark provisório. Substitua pelo arquivo oficial do CITi, sem alterar proporções.
+- **Logotipo:** `public/logo.png` é a logo do CITi fornecida (fundo removido; resolução original pequena, 76×57 px — se tiver uma versão maior ou em SVG, substitua o arquivo).
 - **Biblioteca de grades do CIn:** modelos demonstrativos com horários de exemplo, não oficiais.
 - O assistente de IA usa interpretação por regras em português (determinística), não um LLM; cobre os padrões de rotina descritos no desafio e correções por conversa, mas frases muito livres podem exigir reformulação.

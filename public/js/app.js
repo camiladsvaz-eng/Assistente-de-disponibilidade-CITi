@@ -37,7 +37,7 @@ function route() {
 function renderShell() {
   shellFor = user.id; const gg = user.role === 'GG'; const nav = gg ? GG_NAV : MEMBER_NAV;
   const side = h('aside', { class: 'side', id: 'side', 'aria-label': 'Menu principal' },
-    h('div', { class: 'brand' }, h('img', { src: '/logo.svg', alt: 'CITi' }), h('div', null, h('b', null, 'Simulador de Disponibilidade'), h('span', null, gg ? 'Área de GG' : 'Área do membro'))),
+    h('div', { class: 'brand' }, h('img', { src: '/logo.png', alt: 'CITi' }), h('div', null, h('b', null, 'Simulador de Disponibilidade'), h('span', null, gg ? 'Área de GG' : 'Área do membro'))),
     h('nav', { class: 'nav' }, nav.map(([k, label, ic]) => h('a', { href: `#${gg ? '/gg' : ''}/${k}` }, icon(ic), label, k === 'notificacoes' ? h('span', { class: 'badge', id: 'navbadge', hidden: true }) : null))),
     h('div', { class: 'grow' }), h('div', { class: 'xs mu', style: { padding: '8px' } }, 'Dados de demonstração são 100% fictícios.'));
   const bellPop = h('div', { class: 'pop', hidden: true, style: { width: '340px' } });
@@ -91,7 +91,7 @@ async function renderLogin() {
   const demoBox = demo.demo ? h('div', { class: 'demo' }, h('div', { class: 'eyebrow' }, 'Modo demonstração · dados fictícios'), h('div', { class: 'xs mu' }, 'Clique em uma conta para entrar. Senha: Demo@1234'),
     demo.accounts.map((a) => h('button', { type: 'button', onClick: () => { em.value = a.email; pw.value = a.password; doLogin(); } }, h('span', null, h('b', null, a.label), h('div', { class: 'xs mu' }, a.email)), h('span', { class: `pill ${a.role === 'GG' ? 'bl' : 'ok'}` }, a.role)))) : null;
   clear(app).append(h('div', { class: 'login' },
-    h('section', { class: 'hero' }, h('img', { src: '/logo.svg', alt: 'CITi', style: { height: '56px', alignSelf: 'flex-start' } }),
+    h('section', { class: 'hero' }, h('img', { src: '/logo.png', alt: 'CITi', style: { height: '56px', alignSelf: 'flex-start' } }),
       h('h1', null, 'Sua rotina, sua disponibilidade, ', h('span', { class: 'g-t' }, 'sem planilhas.')),
       h('p', { class: 'mu', style: { maxWidth: '480px' } }, 'Informe sua agenda acadêmica e pessoal e descubra, com cálculos transparentes, quanto tempo você consegue dedicar ao CITi — preservando o seu descanso.'),
       h('ul', { class: 'clean mu' }, h('li', null, 'Calendário semanal com feriados nacionais'), h('li', null, 'Assistente com IA por texto e voz'), h('li', null, 'Privacidade: GG vê indicadores, não a sua agenda'))),
@@ -107,7 +107,7 @@ function registerModal() {
 }
 function renderReset(token) {
   const p = h('input', { class: 'inp', type: 'password', autocomplete: 'new-password' }); const out = h('div', { class: 'fe' });
-  clear(app).append(h('div', { class: 'login' }, h('div', { class: 'box', style: { gridColumn: '1/-1' } }, h('img', { src: '/logo.svg', alt: 'CITi', style: { height: '48px', alignSelf: 'flex-start' } }), h('h1', null, 'Definir nova senha'), field('Nova senha (mín. 8 caracteres, com letras e números)', p), out,
+  clear(app).append(h('div', { class: 'login' }, h('div', { class: 'box', style: { gridColumn: '1/-1' } }, h('img', { src: '/logo.png', alt: 'CITi', style: { height: '48px', alignSelf: 'flex-start' } }), h('h1', null, 'Definir nova senha'), field('Nova senha (mín. 8 caracteres, com letras e números)', p), out,
     h('button', { class: 'btn pri', onClick: async () => { try { await POST('/api/reset', { token, password: p.value }); toast('Senha redefinida. Faça login.'); location.hash = ''; route(); } catch (x) { out.textContent = x.message; } } }, 'Salvar nova senha'), h('a', { href: '#' }, 'Voltar ao login'))));
 }
 boot();
