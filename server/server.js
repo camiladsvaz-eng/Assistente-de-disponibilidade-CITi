@@ -317,7 +317,7 @@ async function gcalSync(uid) {
   try {
     const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 15000);
     const r = await fetch(L.url, { redirect: 'error', signal: ctl.signal, headers: { accept: 'text/calendar' } }); clearTimeout(tm);
-    if (!r.ok) throw new Error(r.status === 404 ? 'Link não encontrado (foi redefinido no Google?).' : `O Google respondeu ${r.status}.`);
+    if (!r.ok) throw new Error(r.status === 404 ? (/\/public\//.test(L.url) ? 'Você colou o endereço PÚBLICO, mas sua agenda não é pública. Copie o "Endereço secreto no formato iCal" (o link contém "private-").' : 'O Google não reconheceu este endereço secreto. Copie-o de novo (ele muda se for redefinido) e confira se colou o link inteiro.') : `O Google respondeu ${r.status}.`);
     const text = await r.text(); if (text.length > 5e6) throw new Error('Agenda grande demais (>5 MB).'); if (!text.includes('BEGIN:VCALENDAR')) throw new Error('O link não devolveu uma agenda iCal.');
     const from = C.addDays(C.todayISO(), -14), to = C.addDays(C.todayISO(), 180); const evs = expandICS(text, from, to);
     tx(() => { q.run('DELETE FROM gcal_events WHERE user_id=?', uid); for (const e of evs) q.run('INSERT INTO gcal_events(user_id,date,start,end,title) VALUES(?,?,?,?,?)', uid, e.date, e.start, e.end, e.title); q.run('UPDATE gcal_links SET last_sync=?, last_error=NULL, count=? WHERE user_id=?', now(), evs.length, uid); });

@@ -591,7 +591,7 @@ const google = page(async () => {
   const draw = async () => {
     let g; try { g = await GET('/api/gcal'); } catch (e) { clear(host).append(errBox(e.message)); return; }
     let oa = { configured: false, connected: false }; try { oa = await GET('/api/google/status'); } catch { /* */ }
-    const url = h('input', { class: 'inp', placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics', autocomplete: 'off' });
+    const url = h('input', { class: 'inp', placeholder: 'https://calendar.google.com/calendar/ical/…/private-…/basic.ics', autocomplete: 'off' });
     const busy = (btn, fn) => async () => { btn.disabled = true; try { await fn(); } catch (e) { toast(e.message, 'err'); } btn.disabled = false; };
     const bSave = h('button', { class: 'btn pri' }, 'Conectar e sincronizar'); bSave.onclick = busy(bSave, async () => { const r = await PUT('/api/gcal', { url: url.value }); toast(`Conectado: ${r.count} evento(s) trazidos do Google.`); await refreshState(); draw(); });
     const bSync = h('button', { class: 'btn' }, 'Sincronizar agora'); bSync.onclick = busy(bSync, async () => { const r = await POST('/api/gcal/sync'); if (r.last_error) toast(r.last_error, 'err'); else toast(`${r.count} evento(s) sincronizados.`); await refreshState(); draw(); });
@@ -602,8 +602,9 @@ const google = page(async () => {
       h('div', { class: 'grid g2' },
         h('div', { class: 'card col' }, h('h3', null, '1. Trazer seus horários do Google (automático)'),
           g.connected ? [h('div', { class: `alertbox ${g.last_error ? 'wa' : 'ok'} sm` }, g.last_error ? `Última tentativa falhou: ${g.last_error}` : `✓ Conectado · ${g.count} evento(s) nos próximos meses · última sincronização ${g.last_sync ? fmtDT(g.last_sync) : '—'}`), h('p', { class: 'xs mu' }, `Agenda: ${g.link}. Os eventos aparecem em "Minha agenda" como blocos cinza listrados (somente leitura), na semana em que acontecem. A sincronização é automática a cada 30–60 minutos e sempre que você abre o app.`), h('div', { class: 'row' }, bSync, bOff)]
-            : [h('ol', { class: 'col sm', style: { paddingLeft: '18px' } }, step(1, 'Abra o Google Agenda no computador (calendar.google.com).'), step(2, 'Clique na engrenagem ⚙ → Configurações.'), step(3, 'À esquerda, em "Configurações das minhas agendas", clique na sua agenda.'), step(4, 'Desça até "Integrar agenda" e copie o "Endereço secreto no formato iCal".'), step(5, 'Cole abaixo e clique em Conectar.')),
+            : [h('ol', { class: 'col sm', style: { paddingLeft: '18px' } }, step(1, 'Abra o Google Agenda no computador (calendar.google.com).'), step(2, 'Clique na engrenagem ⚙ → Configurações.'), step(3, 'À esquerda, em "Configurações das minhas agendas", clique na sua agenda.'), step(4, h('span', null, 'Desça até "Integrar agenda" e copie o ', h('b', null, '"Endereço secreto no formato iCal"'), ' (o último da seção; o link contém "private-"). Não use o "Endereço público": ele só funciona se a agenda for pública.')), step(5, 'Cole abaixo e clique em Conectar.')),
               field('Endereço secreto no formato iCal', url), h('div', null, bSave),
+              h('p', { class: 'xs mu' }, 'Conta institucional (ex.: @ufpe.br)? O administrador pode ter desativado o endereço secreto. Se ele não aparecer, use uma conta Gmail pessoal ou exporte um arquivo .ics em Minha agenda → Importar grade.'),
               h('p', { class: 'xs mu' }, 'O endereço é guardado só no servidor e nunca é exibido completo. Não compartilhe com ninguém. Se vazar, redefina-o no Google (mesma tela).')]),
         h('div', { class: 'card col' }, h('h3', null, '2. Levar sua agenda CITi para o Google (automático)'),
           h('p', { class: 'mu sm' }, 'Gere um link e assine no Google Agenda. Tudo que você mudar aqui aparece lá sozinho (o Google atualiza agendas assinadas a cada poucas horas).'),
