@@ -154,7 +154,7 @@ export function weekCalc(acts0, wk, ctx = {}) {
     const raw = merge(dayIntervals(acts, i, off)); regAll += sum(raw);
     const m = work ? sum(clip(raw, cfg.winStart, cfg.winEnd)) : 0; occ += m;
     // Horas CITi contam em todos os dias da janela, inclusive feriados (o feriado é folga: a pessoa só trabalha menos naquela semana).
-    let bm = 0; if (days.includes(i)) { bm = sum(clip(merge(dayIntervals(acts0.filter((a) => a.category === 'citi'), i, false, { all: true })), cfg.winStart, cfg.winEnd)); bookedMin += bm; if (off) holBookedMin += bm; }
+    let bm = 0; if (days.includes(i)) { bm = sum(clip(merge(dayIntervals(acts0.concat((ctx.extra || []).filter((x) => x.src === 'google')).filter((a) => a.category === 'citi'), i, false, { all: true })), cfg.winStart, cfg.winEnd)); bookedMin += bm; if (off) holBookedMin += bm; }
     if (work) for (const c of Object.keys(CATS)) { if (!CATS[c].counts) continue; const mc = sum(clip(merge(dayIntervals(acts.filter((a) => a.category === c), i, off)), cfg.winStart, cfg.winEnd)); if (mc) byCat[c] = (byCat[c] || 0) + mc / 60; }
     perDay.push({ citi: bm / 60, date, day: i, work, occupied: m / 60, free: work ? (winLen - m) / 60 : 0, hol });
   }
@@ -171,8 +171,22 @@ export function weekCalc(acts0, wk, ctx = {}) {
 
 /** Provas cadastradas pelo membro viram compromissos (somente leitura) na semana em que ocorrem. */
 export const evalActs = (evals, wk) => (evals || []).filter((e) => e.date >= wk && e.date <= addDays(wk, 6)).map((e) => ({ id: 'ev' + e.id, day: (parseISO(e.date).getUTCDay() + 6) % 7, start: e.start, end: e.end, title: e.title || 'Prova', category: 'prova', ro: true }));
+/** Adivinha a categoria de um evento de calendário pelo título (o membro pode corrigir). */
+export const titleKey = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+export function guessCategory(title) {
+  const s = titleKey(title); const raw = String(title || '');
+  if (/\b(citi|squad|sprint|daily|planning|retro|retrospectiva|gg|gente e gestao|onboarding|alinhamento|1:1|one on one|reuniao de projeto|cliente)\b/.test(s)) return 'citi';
+  if (/\b(prova|provas|avaliacao|exame|1[ao] ee|2[ao] ee|segunda chamada|final|teste)\b/.test(s)) return 'prova';
+  if (/\b(onibus|metro|uber|carona|desloc\w*|trajeto|transporte|ida|volta|viagem)\b/.test(s)) return 'deslocamento';
+  if (/\b(estud\w*|revis\w*|monitoria|lista de exercicios|grupo de estudo|biblioteca)\b/.test(s)) return 'estudo';
+  if (/\b(aula|aulas|disciplina|cadeira|turma|laboratorio|lab|seminario|palestra|calculo|algebra|algoritmos?|programacao|fisica|estatistica|sistemas|banco de dados|redes|engenharia|introducao|teoria|matematica|logica|projeto de)\b/.test(s) || /\b[A-Z]{2,4}\s?\d{3,4}\b/.test(raw)) return 'aula';
+  if (/\b(academia|treino|consulta|dentista|medic\w*|terapia|psicolog\w*|igreja|missa|culto|aniversario|almoco|jantar|familia|futebol|corrida|natacao|ingles|curso|show|cinema|festa|casamento)\b/.test(s)) return 'pessoal';
+  return 'outro';
+}
+
 /** Eventos sincronizados do Google Agenda viram compromissos (somente leitura) na semana em que ocorrem. */
-export const gcalActs = (evs, wk) => (evs || []).filter((e) => e.date >= wk && e.date <= addDays(wk, 6)).map((e) => ({ id: 'g' + e.id, day: (parseISO(e.date).getUTCDay() + 6) % 7, start: e.start, end: e.end, title: e.title, category: 'outro', ro: true, src: 'google' }));
+export const gcalActs = (evs, wk) => (evs || []).filter((e) => e.date >= wk && e.date <= addDays(wk, 6)).map((e) => ({ id: 'g' + e.id, day: (parseISO(e.date).getUTCDay() + 6) % 7, start: e.start, end: e.end, title: e.title, category: C_OK(e.category) ? e.category : guessCategory(e.title), ro: true, src: 'google' }));
+const C_OK = (k) => !!k && Object.prototype.hasOwnProperty.call(CATS, k);
 export const MIN_MSG = 'Com sua rotina atual, não foi possível atingir a disponibilidade mínima. Revise sua agenda ou comunique GG.';
 
 // ---------- dias pesados ----------

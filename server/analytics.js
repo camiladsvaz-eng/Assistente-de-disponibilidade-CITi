@@ -20,6 +20,7 @@ export function loadAll() {
   for (const r of q.all('SELECT * FROM agendas')) D.ag[r.user_id] = { acts: parse(r.activities), version: r.version, updated_at: r.updated_at };
   for (const r of q.all('SELECT * FROM confirmations')) D.conf[r.user_id] = { acts: parse(r.activities), citi_hours: r.citi_hours, confirmed_at: r.confirmed_at };
   for (const r of q.all('SELECT user_id,week_start,kind FROM exam_weeks')) if (D.exams[r.user_id]) D.exams[r.user_id][r.week_start] = r.kind;
+  D.gcal = {}; for (const u of users) D.gcal[u.id] = gcalEvents(u.id);
   for (const r of q.all('SELECT * FROM evals')) if (D.evals[r.user_id]) { D.evals[r.user_id].push(r); const wk = C.weekStart(r.date); if (!D.exams[r.user_id][wk]) D.exams[r.user_id][wk] = 'prova'; }
   for (const r of q.all('SELECT * FROM incidents')) if (D.inc[r.user_id]) D.inc[r.user_id].push(r);
   for (const r of q.all('SELECT user_id,date,name,kind FROM personal_dates')) if (D.pdates[r.user_id]) D.pdates[r.user_id].push(r);
@@ -47,7 +48,7 @@ export function statusOf(D, u, settings) {
 export function memberWeek(D, u, wk, settings) {
   const b = base(D, u); if (!b) return null;
   const ex = D.exams[u.id][wk];
-  const w = C.weekCalc(b.acts, wk, { holidays: holidaysFor(wk, D.pdates[u.id]), exam: ex ? { kind: ex } : null, incidents: D.inc[u.id], extra: C.evalActs(D.evals[u.id], wk), cfg: cfgOf(settings) });
+  const w = C.weekCalc(b.acts, wk, { holidays: holidaysFor(wk, D.pdates[u.id]), exam: ex ? { kind: ex } : null, incidents: D.inc[u.id], extra: C.evalActs(D.evals[u.id], wk).concat(C.gcalActs(D.gcal[u.id], wk)), cfg: cfgOf(settings) });
   w.source = b.source;
   return w;
 }
@@ -159,4 +160,10 @@ export function computeAlerts(D, settings, squads) {
   }
   const rank = { alta: 0, media: 1, baixa: 2 };
   return out.sort((a, b) => rank[a.severity] - rank[b.severity] || a.week.localeCompare(b.week));
+}
+
+/** Eventos do Google do membro, já com categoria (ajuste do membro ou identificação automática pelo título). */
+export function gcalEvents(uid) {
+  const ov = Object.fromEntries(q.all('SELECT title_key,category FROM gcal_cats WHERE user_id=?', uid).map((x) => [x.title_key, x.category]));
+  return q.all('SELECT id,date,start,end,title FROM gcal_events WHERE user_id=? ORDER BY date,start', uid).map((e) => ({ ...e, category: ov[C.titleKey(e.title)] || C.guessCategory(e.title) }));
 }

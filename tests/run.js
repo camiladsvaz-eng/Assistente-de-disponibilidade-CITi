@@ -107,4 +107,13 @@ r = await m.put('/api/gcal', { url: 'https://exemplo.com/agenda.ics' }); t('Goog
 r = await m.post('/api/gcal/feed'); t('Google: gera link de assinatura', r.s === 200 && /\/api\/cal\/.+\.ics$/.test(r.j.feedUrl));
 { const p = new URL(r.j.feedUrl).pathname; const f = await fetch(base + p); const body = await f.text(); t('Google: feed .ics público pelo link', f.status === 200 && /text\/calendar/.test(f.headers.get('content-type')) && body.includes('BEGIN:VCALENDAR')); }
 r = await new Client().get('/api/cal/' + 'x'.repeat(64) + '.ics'); t('Google: link inválido = 404', r.s === 404);
+// categorias automáticas dos eventos do Google + correção
+t('categoria: "Cálculo 1" = aula', calc.guessCategory('Cálculo 1') === 'aula'); t('categoria: "Daily do squad" = CITi', calc.guessCategory('Daily do squad') === 'citi');
+t('categoria: "Dentista" = pessoal', calc.guessCategory('Dentista') === 'pessoal'); t('categoria: "2ª EE Física" = prova', calc.guessCategory('2a EE Física') === 'prova');
+{ const { q: dq } = await import('../server/db.js'); const me = (await m.get('/api/member/state')).j.me; const d0 = calc.weekStart(calc.todayISO());
+  dq.run('DELETE FROM gcal_events WHERE user_id=?', me.id); dq.run('INSERT INTO gcal_events(user_id,date,start,end,title) VALUES(?,?,?,?,?)', me.id, d0, 1080, 1140, 'Reunião XPTO');
+  let g = (await m.get('/api/member/state')).j.gcal; t('evento do Google vem com categoria automática', g[0]?.category === 'outro');
+  r = await m.put('/api/gcal/category', { title: 'reunião xpto', category: 'citi' }); g = (await m.get('/api/member/state')).j.gcal; t('membro corrige a categoria (vale pelo título)', r.s === 200 && g[0].category === 'citi');
+  const base = calc.weekCalc([], d0, {}); const withG = calc.weekCalc([], d0, { extra: calc.gcalActs(g, d0) }); t('evento do Google marcado como CITi conta nas horas', Math.abs(withG.citi - base.citi - 1) < 1e-9);
+  r = await m.put('/api/gcal/category', { title: 'Reunião XPTO', category: 'auto' }); g = (await m.get('/api/member/state')).j.gcal; t('desfazer volta ao automático', g[0].category === 'outro'); }
 console.log(`\n${pass} ok, ${fail} falhas`); server.close(); process.exit(fail ? 1 : 0);

@@ -134,7 +134,7 @@ R('GET', '/api/member/state', 'ANY', ({ user }) => {
     status: memberStatus(uid, s),
     exams: q.all('SELECT id,week_start,kind,note FROM exam_weeks WHERE user_id=? ORDER BY week_start', uid),
     evals: q.all('SELECT id,date,start,end,title FROM evals WHERE user_id=? ORDER BY date,start', uid),
-    gcal: (gcalAutoSync(uid), q.all('SELECT id,date,start,end,title FROM gcal_events WHERE user_id=? ORDER BY date,start', uid)),
+    gcal: (gcalAutoSync(uid), AN.gcalEvents(uid)),
     dates: q.all('SELECT id,date,name,kind FROM personal_dates WHERE user_id=? ORDER BY date', uid),
     incidents: q.all('SELECT id,type,start_date,end_date,impact_hours,note,status,comments,created_at,updated_at FROM incidents WHERE user_id=? ORDER BY created_at DESC', uid).map((i) => ({ ...i, comments: jparse(i.comments, []).map((x) => ({ text: x.text, at: x.at })) })),
     checkins: q.all('SELECT id,week_start,mood,load,match,note,note_shared,calc_hours,created_at FROM checkins WHERE user_id=? ORDER BY week_start DESC', uid),
@@ -337,6 +337,17 @@ R('PUT', '/api/gcal', 'ANY', async ({ user, body, req }) => {
   log(user.id, 'Google Agenda conectado', `${L.count} evento(s) sincronizado(s)`); return gcalView(L, req);
 });
 R('POST', '/api/gcal/sync', 'ANY', async ({ user, req }) => { const L = await gcalSync(user.id); if (!L?.url) throw bad('Conecte sua agenda primeiro.'); return gcalView(L, req); });
+R('GET', '/api/gcal/titles', 'ANY', ({ user }) => {
+  const ov = Object.fromEntries(q.all('SELECT title_key,category FROM gcal_cats WHERE user_id=?', user.id).map((x) => [x.title_key, x.category]));
+  const by = {}; for (const e of q.all('SELECT title,date,start,end FROM gcal_events WHERE user_id=? ORDER BY date', user.id)) { const k = C.titleKey(e.title); (by[k] ||= { title: e.title, count: 0, hours: 0, next: null }); by[k].count++; by[k].hours += (e.end - e.start) / 60; if (!by[k].next && e.date >= C.todayISO()) by[k].next = e.date; }
+  return { items: Object.entries(by).map(([k, v]) => ({ ...v, key: k, category: ov[k] || C.guessCategory(v.title), manual: !!ov[k], guess: C.guessCategory(v.title) })).sort((a, b) => b.count - a.count) };
+});
+R('PUT', '/api/gcal/category', 'ANY', ({ user, body }) => {
+  const key = C.titleKey(str(body.title, 200, 'Título')); const cat = String(body.category || '');
+  if (cat === 'auto') { q.run('DELETE FROM gcal_cats WHERE user_id=? AND title_key=?', user.id, key); return ok(); }
+  if (!C.CATS[cat]) throw bad('Categoria inválida.');
+  q.run('INSERT INTO gcal_cats(user_id,title_key,category) VALUES(?,?,?) ON CONFLICT(user_id,title_key) DO UPDATE SET category=excluded.category', user.id, key, cat); return ok();
+});
 R('DELETE', '/api/gcal', 'ANY', ({ user }) => { q.run('UPDATE gcal_links SET url=NULL, last_sync=NULL, last_error=NULL, count=0 WHERE user_id=?', user.id); q.run('DELETE FROM gcal_events WHERE user_id=?', user.id); return ok(); });
 R('POST', '/api/gcal/feed', 'ANY', ({ user, req }) => { const t = newToken(); q.run('INSERT INTO gcal_links(user_id,feed_token) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET feed_token=excluded.feed_token', user.id, t); return gcalView(q.get('SELECT * FROM gcal_links WHERE user_id=?', user.id), req); });
 R('DELETE', '/api/gcal/feed', 'ANY', ({ user }) => { q.run('UPDATE gcal_links SET feed_token=NULL WHERE user_id=?', user.id); return ok(); });
