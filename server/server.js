@@ -7,6 +7,7 @@ import { seedDemo } from './seed.js';
 import * as C from '../public/shared/calc.js';
 import { parseRoutine, parseScheduleText } from '../public/shared/nlp.js';
 import * as AN from './analytics.js';
+import { expandICS, exportICS } from '../public/shared/ics.js';
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../../public');
 const PORT = +process.env.PORT || 3000;
@@ -133,6 +134,7 @@ R('GET', '/api/member/state', 'ANY', ({ user }) => {
     status: memberStatus(uid, s),
     exams: q.all('SELECT id,week_start,kind,note FROM exam_weeks WHERE user_id=? ORDER BY week_start', uid),
     evals: q.all('SELECT id,date,start,end,title FROM evals WHERE user_id=? ORDER BY date,start', uid),
+    gcal: (gcalAutoSync(uid), q.all('SELECT id,date,start,end,title FROM gcal_events WHERE user_id=? ORDER BY date,start', uid)),
     dates: q.all('SELECT id,date,name,kind FROM personal_dates WHERE user_id=? ORDER BY date', uid),
     incidents: q.all('SELECT id,type,start_date,end_date,impact_hours,note,status,comments,created_at,updated_at FROM incidents WHERE user_id=? ORDER BY created_at DESC', uid).map((i) => ({ ...i, comments: jparse(i.comments, []).map((x) => ({ text: x.text, at: x.at })) })),
     checkins: q.all('SELECT id,week_start,mood,load,match,note,note_shared,calc_hours,created_at FROM checkins WHERE user_id=? ORDER BY week_start DESC', uid),
@@ -300,6 +302,47 @@ R('PUT', '/api/gg/team/:id', 'GG', ({ params, body, user }) => {
   const u = q.get("SELECT * FROM users WHERE id=? AND role='GG'", +params.id); if (!u) throw notFound();
   if (u.id === user.id) throw bad('Você não pode desativar a própria conta.');
   q.run('UPDATE users SET active=? WHERE id=?', body.active === false ? 0 : 1, u.id); if (body.active === false) q.run('DELETE FROM sessions WHERE user_id=?', u.id); return ok();
+});
+
+// ---------- Google Agenda por link iCal (sem credenciais) ----------
+// Receber: o membro cola o "endereço secreto no formato iCal" da agenda Google; o servidor busca e sincroniza sozinho.
+// Enviar: o membro assina no Google um link de feed (.ics) da sua agenda CITi; o Google atualiza sozinho.
+const GCAL_HOSTS = ['calendar.google.com', 'www.google.com'];
+const mask = (u) => { try { const x = new URL(u); return `${x.host}/…${x.pathname.slice(-12)}`; } catch { return ''; } };
+function gcalUrlOk(u) { let x; try { x = new URL(u); } catch { return false; } return x.protocol === 'https:' && GCAL_HOSTS.includes(x.hostname) && /\.ics$/i.test(x.pathname); }
+const gcalBusy = new Set();
+async function gcalSync(uid) {
+  const L = q.get('SELECT * FROM gcal_links WHERE user_id=?', uid); if (!L?.url || gcalBusy.has(uid)) return L;
+  gcalBusy.add(uid);
+  try {
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 15000);
+    const r = await fetch(L.url, { redirect: 'error', signal: ctl.signal, headers: { accept: 'text/calendar' } }); clearTimeout(tm);
+    if (!r.ok) throw new Error(r.status === 404 ? 'Link não encontrado (foi redefinido no Google?).' : `O Google respondeu ${r.status}.`);
+    const text = await r.text(); if (text.length > 5e6) throw new Error('Agenda grande demais (>5 MB).'); if (!text.includes('BEGIN:VCALENDAR')) throw new Error('O link não devolveu uma agenda iCal.');
+    const from = C.addDays(C.todayISO(), -14), to = C.addDays(C.todayISO(), 180); const evs = expandICS(text, from, to);
+    tx(() => { q.run('DELETE FROM gcal_events WHERE user_id=?', uid); for (const e of evs) q.run('INSERT INTO gcal_events(user_id,date,start,end,title) VALUES(?,?,?,?,?)', uid, e.date, e.start, e.end, e.title); q.run('UPDATE gcal_links SET last_sync=?, last_error=NULL, count=? WHERE user_id=?', now(), evs.length, uid); });
+  } catch (e) { q.run('UPDATE gcal_links SET last_sync=?, last_error=? WHERE user_id=?', now(), String(e.name === 'AbortError' ? 'Tempo esgotado ao buscar a agenda.' : e.message).slice(0, 200), uid); }
+  finally { gcalBusy.delete(uid); }
+  return q.get('SELECT * FROM gcal_links WHERE user_id=?', uid);
+}
+function gcalAutoSync(uid) { const L = q.get('SELECT url,last_sync FROM gcal_links WHERE user_id=?', uid); if (L?.url && (!L.last_sync || Date.now() - Date.parse(L.last_sync) > 30 * 60000)) gcalSync(uid).catch(() => {}); }
+if (!process.env.NO_AUTO_REMINDERS) setInterval(() => { for (const L of q.all('SELECT user_id FROM gcal_links WHERE url IS NOT NULL')) gcalSync(L.user_id).catch(() => {}); }, 3600000).unref();
+const gcalView = (L, req) => ({ connected: !!L?.url, link: L?.url ? mask(L.url) : null, last_sync: L?.last_sync || null, last_error: L?.last_error || null, count: L?.count || 0, feedUrl: L?.feed_token ? `${origin(req)}/api/cal/${L.feed_token}.ics` : null });
+R('GET', '/api/gcal', 'ANY', ({ user, req }) => gcalView(q.get('SELECT * FROM gcal_links WHERE user_id=?', user.id), req));
+R('PUT', '/api/gcal', 'ANY', async ({ user, body, req }) => {
+  const url = str(body.url, 1000, 'Link').trim().replace(/^webcal:/i, 'https:');
+  if (!gcalUrlOk(url)) throw bad('Cole o "Endereço secreto no formato iCal" do Google Agenda (começa com https://calendar.google.com/calendar/ical/ e termina em .ics).');
+  q.run('INSERT INTO gcal_links(user_id,url) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET url=excluded.url, last_error=NULL', user.id, url);
+  const L = await gcalSync(user.id); if (L.last_error) throw bad('Não foi possível ler a agenda: ' + L.last_error);
+  log(user.id, 'Google Agenda conectado', `${L.count} evento(s) sincronizado(s)`); return gcalView(L, req);
+});
+R('POST', '/api/gcal/sync', 'ANY', async ({ user, req }) => { const L = await gcalSync(user.id); if (!L?.url) throw bad('Conecte sua agenda primeiro.'); return gcalView(L, req); });
+R('DELETE', '/api/gcal', 'ANY', ({ user }) => { q.run('UPDATE gcal_links SET url=NULL, last_sync=NULL, last_error=NULL, count=0 WHERE user_id=?', user.id); q.run('DELETE FROM gcal_events WHERE user_id=?', user.id); return ok(); });
+R('POST', '/api/gcal/feed', 'ANY', ({ user, req }) => { const t = newToken(); q.run('INSERT INTO gcal_links(user_id,feed_token) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET feed_token=excluded.feed_token', user.id, t); return gcalView(q.get('SELECT * FROM gcal_links WHERE user_id=?', user.id), req); });
+R('DELETE', '/api/gcal/feed', 'ANY', ({ user }) => { q.run('UPDATE gcal_links SET feed_token=NULL WHERE user_id=?', user.id); return ok(); });
+R('GET', '/api/cal/:file', null, ({ params }) => {
+  const t = String(params.file).replace(/\.ics$/i, ''); const L = t.length >= 20 ? q.get('SELECT user_id FROM gcal_links WHERE feed_token=?', t) : null; if (!L) throw notFound();
+  const a = q.get('SELECT activities FROM agendas WHERE user_id=?', L.user_id); return { __raw: { type: 'text/calendar; charset=utf-8', body: exportICS(jparse(a?.activities, []), C.weekStart(C.todayISO())) } };
 });
 
 // ---------- Google Agenda (opcional: exige GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET) ----------
@@ -538,6 +581,7 @@ async function api(req, res, url) {
   if (!['GET', 'HEAD'].includes(req.method)) { if (!String(req.headers['content-type'] || '').includes('application/json')) throw new HttpError(415, 'Content-Type deve ser application/json.'); body = await readBody(req); }
   const m = route.re.exec(url.pathname);
   const out = await route.fn({ req, res, user, body, params: m.groups || {}, query: Object.fromEntries(url.searchParams) });
+  if (out && out.__raw) return send(res, 200, out.__raw.body, { 'Content-Type': out.__raw.type, 'Cache-Control': 'no-store' });
   if (out && out.__redirect) { res.writeHead(302, { ...SEC, Location: out.__redirect }); return res.end(); }
   sendJson(res, 200, out ?? ok());
 }

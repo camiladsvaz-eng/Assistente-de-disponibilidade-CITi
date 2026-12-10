@@ -70,7 +70,7 @@ export function seedDemo() {
       const cap = C.weekCalc(acts0, cur, { holidays: C.holidayMap(cur, C.addDays(cur, 6)) }).capacityRaw;
       const tgt = Math.min(m.level <= 2 ? Math.max(cap * 0.97, Math.min(cap, 22 + 2 * R())) : cap * (0.8 + 0.2 * R()), 26); let acts = acts0.slice(); let need = tgt * 60;
       const hmap = C.holidayMap(cur, C.addDays(cur, 6));
-      for (let d = 0; d < 5 && need > 0; d++) if (!hmap[C.addDays(cur, d)]) for (const [ws, we] of C.freeWindows(acts0, d, false, C.DEFAULTS, 30)) { const len = Math.min(we - ws, 660, Math.ceil(need / 30) * 30); if (len < 30) continue; acts.push({ id: `citi${d}-${ws}`, title: 'CITi', category: 'citi', day: d, start: ws, end: ws + len, place: '' }); need -= len; if (need <= 0) break; }
+      for (let d = 0; d < 5 && need > 0; d++) for (const [ws, we] of C.freeWindows(acts0, d, false, C.DEFAULTS, 30)) { const len = Math.min(we - ws, 660, Math.ceil(need / 30) * 30); if (len < 30) continue; acts.push({ id: `citi${d}-${ws}`, title: 'CITi', category: 'citi', day: d, start: ws, end: ws + len, place: '' }); need -= len; if (need <= 0) break; }
       const ver = 3 + (k % 4);
       q.run('INSERT INTO agendas(user_id,activities,version,updated_at) VALUES(?,?,?,?)', m.uid, JSON.stringify(acts), ver, now());
       const status = k % 9 === 7 ? 'rascunho' : k % 9 === 4 ? 'desatualizada' : 'confirmada';

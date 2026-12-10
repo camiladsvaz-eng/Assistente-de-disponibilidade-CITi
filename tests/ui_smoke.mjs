@@ -25,7 +25,7 @@ try {
   const check = async (name, route) => { const before = errors.length; await goHash(route); const t = await textOf(); const bad = /Página não encontrada|Algo deu errado|Erro/.test(t) ; results.push([name, errors.length === before && !bad, errors.slice(before).join(' | ') || (bad ? t : '')]); await shot(name.replace(/\W+/g, '_')); };
   const login = async (email) => { await nav(`http://127.0.0.1:${PORT}/`); await ev(`(async()=>{await fetch('/api/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});location.hash='';location.reload()})()`); await sleep(1200); await shot('login_' + email.split('@')[0]); await ev(`document.getElementById('em').value='${email}';document.getElementById('pw').value='Demo@1234';document.querySelector('form').requestSubmit()`); await sleep(1800); };
   await login('membro@citi.demo');
-  for (const r of ['inicio', 'agenda', 'disponibilidade', 'planejador', 'checkin', 'notificacoes', 'perfil']) await check('membro ' + r, '#/' + r);
+  for (const r of ['inicio', 'agenda', 'google', 'disponibilidade', 'planejador', 'checkin', 'notificacoes', 'perfil']) await check('membro ' + r, '#/' + r);
   // interações de agenda
   await goHash('#/agenda'); results.push(['agenda: eventos renderizados', (await ev('document.querySelectorAll(".ev").length')) > 10, '']);
   await ev(`(()=>{const d=[...document.querySelectorAll('.dc')].at(-1);const r=d.getBoundingClientRect();d.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:r.left+5,clientY:r.top+100}))})()`); await sleep(400);

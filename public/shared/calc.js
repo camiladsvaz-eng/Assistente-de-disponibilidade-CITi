@@ -148,14 +148,15 @@ export function weekCalc(acts0, wk, ctx = {}) {
   const cfg = { ...DEFAULTS, ...(ctx.cfg || {}) }; const days = cfg.days || DEFAULTS.days;
   const acts = ctx.extra?.length ? acts0.concat(ctx.extra) : acts0;
   const winLen = cfg.winEnd - cfg.winStart;
-  let occ = 0, regAll = 0, bookedMin = 0; const perDay = []; const byCat = {};
+  let occ = 0, regAll = 0, bookedMin = 0, holBookedMin = 0; const perDay = []; const byCat = {};
   for (let i = 0; i < 7; i++) {
     const date = addDays(wk, i), hol = ctx.holidays?.[date] || null, off = isOff(hol), work = days.includes(i) && !off;
     const raw = merge(dayIntervals(acts, i, off)); regAll += sum(raw);
     const m = work ? sum(clip(raw, cfg.winStart, cfg.winEnd)) : 0; occ += m;
-    if (work) bookedMin += sum(clip(merge(dayIntervals(acts0.filter((a) => a.category === 'citi'), i, off, { all: true })), cfg.winStart, cfg.winEnd));
+    // Horas CITi contam em todos os dias da janela, inclusive feriados (o feriado é folga: a pessoa só trabalha menos naquela semana).
+    let bm = 0; if (days.includes(i)) { bm = sum(clip(merge(dayIntervals(acts0.filter((a) => a.category === 'citi'), i, false, { all: true })), cfg.winStart, cfg.winEnd)); bookedMin += bm; if (off) holBookedMin += bm; }
     if (work) for (const c of Object.keys(CATS)) { if (!CATS[c].counts) continue; const mc = sum(clip(merge(dayIntervals(acts.filter((a) => a.category === c), i, off)), cfg.winStart, cfg.winEnd)); if (mc) byCat[c] = (byCat[c] || 0) + mc / 60; }
-    perDay.push({ date, day: i, work, occupied: m / 60, free: work ? (winLen - m) / 60 : 0, hol });
+    perDay.push({ citi: bm / 60, date, day: i, work, occupied: m / 60, free: work ? (winLen - m) / 60 : 0, hol });
   }
   const total = (perDay.filter((d) => d.work).length * winLen) / 60, occupied = occ / 60, free = total - occupied;
   const capacityRaw = free * cfg.citiPct;
@@ -165,11 +166,13 @@ export function weekCalc(acts0, wk, ctx = {}) {
   const citi = Math.max(0, citiRaw - impact), capacity = Math.max(0, capacityRaw - impact);
   const exam = ctx.exam || null;
   const goal = exam ? cfg.minExam : cfg.minRegular;
-  return { week: wk, total, occupied, free, citiRaw, citi, rest, capacityRaw, capacity, core, fits: citiBooked <= free + 1e-9, over: Math.max(0, citiBooked - free), impact, exam, goal, meets: citi + 1e-9 >= goal, gap: Math.max(0, goal - citi), perDay, holidays: perDay.filter((d) => d.hol), byCat, registered: regAll / 60, outside: Math.max(0, regAll / 60 - occupied), citiBooked };
+  return { holidayBooked: holBookedMin / 60, week: wk, total, occupied, free, citiRaw, citi, rest, capacityRaw, capacity, core, fits: citiBooked <= free + 1e-9, over: Math.max(0, citiBooked - free), impact, exam, goal, meets: citi + 1e-9 >= goal, gap: Math.max(0, goal - citi), perDay, holidays: perDay.filter((d) => d.hol), byCat, registered: regAll / 60, outside: Math.max(0, regAll / 60 - occupied), citiBooked };
 }
 
 /** Provas cadastradas pelo membro viram compromissos (somente leitura) na semana em que ocorrem. */
 export const evalActs = (evals, wk) => (evals || []).filter((e) => e.date >= wk && e.date <= addDays(wk, 6)).map((e) => ({ id: 'ev' + e.id, day: (parseISO(e.date).getUTCDay() + 6) % 7, start: e.start, end: e.end, title: e.title || 'Prova', category: 'prova', ro: true }));
+/** Eventos sincronizados do Google Agenda viram compromissos (somente leitura) na semana em que ocorrem. */
+export const gcalActs = (evs, wk) => (evs || []).filter((e) => e.date >= wk && e.date <= addDays(wk, 6)).map((e) => ({ id: 'g' + e.id, day: (parseISO(e.date).getUTCDay() + 6) % 7, start: e.start, end: e.end, title: e.title, category: 'outro', ro: true, src: 'google' }));
 export const MIN_MSG = 'Com sua rotina atual, não foi possível atingir a disponibilidade mínima. Revise sua agenda ou comunique GG.';
 
 // ---------- dias pesados ----------

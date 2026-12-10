@@ -94,4 +94,17 @@ r = await nc.get('/api/invite/' + tok); t('convite válido', r.s === 200);
 r = await nc.call('POST', '/api/invite/accept', { token: tok, name: 'Nova GG', password: 'Senha1234x' }); t('convite cria conta GG', r.s === 200 && r.j.user.role === 'GG');
 r = await nc.call('POST', '/api/invite/accept', { token: tok, name: 'X', password: 'Senha1234x' }); t('convite é de uso único', r.s === 400);
 r = await m.post('/api/gg/invites', { email: 'a@b.co' }); t('membro não cria convite GG', r.s === 403);
+
+// horas CITi: 25% sobre as horas reservadas; feriado conta
+{ const wkH = '2026-12-07'; const blocks = [0, 1, 2, 3, 4].map((d) => ({ id: 'c' + d, day: d, start: 600, end: 840, title: 'CITi', category: 'citi' }));
+  const wh = calc.weekCalc(blocks, wkH, { holidays: calc.holidayMap(wkH, calc.addDays(wkH, 6)) });
+  t('20h reservadas → 15h trabalho + 5h descanso', Math.abs(wh.citi - 20) < 1e-9 && Math.abs(wh.core - 15) < 1e-9 && Math.abs(wh.rest - 5) < 1e-9, [wh.citi, wh.core, wh.rest]);
+  t('horas CITi em feriado contam (08/12)', Math.abs(wh.holidayBooked - 4) < 1e-9 && wh.meets); }
+const { expandICS } = await import('../public/shared/ics.js');
+{ const ics = 'BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nDTSTART;TZID=America/Recife:20261201T100000\nDTEND;TZID=America/Recife:20261201T113000\nRRULE:FREQ=WEEKLY;BYDAY=TU,TH\nEXDATE;TZID=America/Recife:20261203T100000\nSUMMARY:R\nEND:VEVENT\nEND:VCALENDAR';
+  const ev = expandICS(ics, '2026-12-01', '2026-12-10'); t('Google: recorrência semanal expandida com exceção', ev.map((e) => e.date).join() === '2026-12-01,2026-12-08,2026-12-10'); }
+r = await m.put('/api/gcal', { url: 'https://exemplo.com/agenda.ics' }); t('Google: rejeita link fora do Google', r.s === 400);
+r = await m.post('/api/gcal/feed'); t('Google: gera link de assinatura', r.s === 200 && /\/api\/cal\/.+\.ics$/.test(r.j.feedUrl));
+{ const p = new URL(r.j.feedUrl).pathname; const f = await fetch(base + p); const body = await f.text(); t('Google: feed .ics público pelo link', f.status === 200 && /text\/calendar/.test(f.headers.get('content-type')) && body.includes('BEGIN:VCALENDAR')); }
+r = await new Client().get('/api/cal/' + 'x'.repeat(64) + '.ics'); t('Google: link inválido = 404', r.s === 404);
 console.log(`\n${pass} ok, ${fail} falhas`); server.close(); process.exit(fail ? 1 : 0);

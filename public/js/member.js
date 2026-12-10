@@ -2,7 +2,7 @@ import { time24, h, clear, icon, GET, POST, PUT, DEL, toast, modal, confirmDialo
 import * as C from '/shared/calc.js';
 import { exportICS, parseICS } from '/shared/ics.js';
 
-export const MEMBER_NAV = [['inicio', 'Início', 'home'], ['agenda', 'Minha agenda', 'cal'], ['disponibilidade', 'Disponibilidade', 'pie'], ['planejador', 'Planejador', 'spark'], ['checkin', 'Check-in', 'check'], ['notificacoes', 'Notificações', 'bell'], ['perfil', 'Perfil', 'user']];
+export const MEMBER_NAV = [['inicio', 'Início', 'home'], ['agenda', 'Minha agenda', 'cal'], ['google', 'Google Agenda', 'cal'], ['disponibilidade', 'Disponibilidade', 'pie'], ['planejador', 'Planejador', 'spark'], ['checkin', 'Check-in', 'check'], ['notificacoes', 'Notificações', 'bell'], ['perfil', 'Perfil', 'user']];
 
 // =====================================================================
 // Estado local: agenda com histórico (desfazer/refazer), autosave e rascunho offline
@@ -66,7 +66,7 @@ function redo() { const f = store.future.pop(); if (!f) return; store.past.push(
 
 const ctxFor = (wk, st = store.st) => {
   const personal = st.dates.map((d) => ({ date: d.date, name: d.name, kind: d.kind }));
-  const extra = C.evalActs(st.evals, wk); const ex = st.exams.find((e) => e.week_start === wk) || (extra.length ? { kind: 'prova' } : null);
+  const evx = C.evalActs(st.evals, wk); const extra = evx.concat(C.gcalActs(st.gcal, wk)); const ex = st.exams.find((e) => e.week_start === wk) || (evx.length ? { kind: 'prova' } : null);
   return { holidays: C.holidayMap(wk, C.addDays(wk, 6), personal), exam: ex ? { kind: ex.kind } : null, incidents: st.incidents, extra, cfg: st.settings };
 };
 const calcWeek = (wk, acts = store.acts) => C.weekCalc(acts, wk, ctxFor(wk));
@@ -149,9 +149,8 @@ function reviewModal(rows, source, onDone) {
 // =====================================================================
 const SNAP = 15;
 function buildGrid(onChange) {
-  const acts = store.acts, wk = store.week; const ctx = ctxFor(wk); const conf = C.findConflicts(acts.concat(C.evalActs(store.st.evals, wk)));
+  const acts = store.acts, wk = store.week; const ctx = ctxFor(wk); const evA = ctx.extra; const conf = C.findConflicts(acts.concat(evA));
   const segs = []; let spill = false;
-  const evA = C.evalActs(store.st.evals, wk);
   for (const a of acts.concat(evA)) { segs.push({ a, day: a.day, s: a.start, e: Math.min(a.end, 1440), spill: false }); if (a.end > 1440) { spill = true; segs.push({ a, day: (a.day + 1) % 7, s: 0, e: a.end - 1440, spill: true }); } }
   const minS = Math.min(360, ...segs.map((x) => x.s)); const g0 = Math.floor((spill ? 0 : minS) / 60); const H = (24 - g0) * 60; const top = (m) => m - g0 * 60;
   const wrap = h('div', { class: 'scrollcal' }); const cal = h('div', { class: 'cal', style: { gridTemplateRows: `auto ${H}px` } }); wrap.append(cal);
@@ -174,7 +173,7 @@ function buildGrid(onChange) {
       const el = h('div', { class: `ev ${conf.has(sg.a.id) ? 'conf' : ''} ${dim ? 'dim' : ''}`, tabindex: 0, role: 'button', style: { top: `${top(sg.s)}px`, height: `${Math.max(18, sg.e - sg.s)}px`, background: cat.color }, title: `${sg.a.title} · ${hm(sg.a.start)}–${hm(sg.a.end)}${conf.has(sg.a.id) ? ' · CONFLITO' : ''}${dim ? ' · feriado: não conta como compromisso acadêmico' : ''}`,
         onKeydown: (e) => { if (e.key === 'Enter') activityModal(sg.a); if (e.key === 'Delete') { commit('Excluiu atividade', store.acts.filter((x) => x.id !== sg.a.id)); } } },
         h('b', null, sg.a.title), h('small', null, `${hm(sg.a.start)}–${hm(sg.a.end)}${sg.spill ? ' (continua)' : ''}`), sg.s === sg.a.start || sg.spill ? null : null);
-      if (sg.a.ro) el.addEventListener('click', () => { location.hash = '#/disponibilidade'; });
+      if (sg.a.ro) { if (sg.a.src === 'google') { el.style.background = 'repeating-linear-gradient(135deg,#9BAAA1,#9BAAA1 6px,#8a988f 6px,#8a988f 12px)'; el.title = 'Google Agenda: ' + el.title; } el.addEventListener('click', () => { location.hash = sg.a.src === 'google' ? '#/google' : '#/disponibilidade'; }); }
       else if (!sg.spill) { el.append(h('div', { class: 'rz', title: 'Arraste para redimensionar' })); el.addEventListener('pointerdown', (e) => startDrag(e, sg.a, el, cols, g0, onChange)); }
       else el.addEventListener('click', () => activityModal(sg.a));
       dc.append(el);
@@ -227,8 +226,8 @@ function availabilityCard(wk = store.week, big = true) {
     h('div', { class: 'row sp' }, h('div', { class: 'eyebrow' }, 'Disponibilidade semanal'), h('span', { class: `pill ${status === 'confirmada' ? 'ok' : 'wa'}` }, status === 'confirmada' ? '✓ confirmada' : status === 'desatualizada' ? 'desatualizada' : status === 'sem_agenda' ? 'sem agenda' : 'rascunho')),
     h('div', { style: { margin: '14px 0 4px' } }, h('span', { class: 'big g-t' }, C.fmtH(w.citi)), h('span', { class: 'big', style: { fontSize: '1.3rem', marginLeft: '8px' } }, ' horas para o CITi')),
     h('div', { class: 'mu' }, `${Math.round(C.DEFAULTS.citiPct * 100)}% CITi | ${100 - Math.round(C.DEFAULTS.citiPct * 100)}% descanso · dentro de ${C.fmtH(w.citi)}h: ${C.fmtH(w.core)}h de trabalho e ${C.fmtH(w.rest)}h de descanso/flexibilidade`, w.impact ? ` · −${C.fmtH(w.impact)}h por imprevistos` : ''),
-    h('div', { class: 'sm', style: { marginTop: '6px' } }, `Soma dos blocos CITi que você reservou na agenda (seg–sex, ${C.fmtT(480)}–${C.fmtT(1140)}). Os 25% de descanso são calculados sobre essas horas, não sobre o tempo livre.`),
-    w.over > 0.05 ? h('div', { class: 'alertbox wa xs', style: { marginTop: '8px' } }, `Você reservou ${C.fmtH(w.over)}h além do seu tempo livre (${C.fmtH(w.free)}h). Reduza blocos CITi ou libere horários.`) : null,
+    h('div', { class: 'sm', style: { marginTop: '6px' } }, 'Soma dos blocos "CITi" que você colocou na agenda (seg–sex, 8h–19h). Os 25% de descanso saem dessas horas.'),
+    w.holidayBooked > 0.05 ? h('div', { class: 'alertbox bl xs', style: { marginTop: '8px' } }, `${C.fmtH(w.holidayBooked)}h caem em feriado. Elas contam normalmente: feriado é folga, então nesta semana você trabalha menos.`) : null,
     h('div', { class: 'bar', style: { margin: '16px 0 6px' }, role: 'img', 'aria-label': `${C.fmtH(w.citi)} horas de ${w.goal} horas de meta` }, h('i', { style: { width: `${pct}%`, background: w.meets ? 'var(--g)' : 'var(--wa)' } })),
     h('div', { class: 'row sp xs mu' }, h('span', null, `Meta mínima: ${w.goal}h${w.exam ? ' (semana de prova)' : ''}`), h('span', null, w.meets ? `+${C.fmtH(w.citi - w.goal)}h acima da meta` : `faltam ${C.fmtH(w.gap)}h`)),
     h('p', { class: 'sm', style: { marginTop: '12px', color: w.meets ? 'var(--g)' : 'var(--wa)' } }, store.acts.length ? (w.meets ? label : C.MIN_MSG) : label));
@@ -267,7 +266,7 @@ const inicio = page(async (root) => {
     h('div', { class: 'ph' }, h('div', null, h('div', { class: 'eyebrow' }, `Semana de ${C.weekLabel(wk)}`), h('h1', null, `${hello}, ${first}!`)), h('div', { class: 'row' }, statusPill(st.status), st.status !== 'confirmada' ? h('a', { class: 'btn pri', href: '#/disponibilidade' }, 'Confirmar disponibilidade') : null)),
     h('div', { class: 'grid g2' }, availabilityCard(wk),
       h('div', { class: 'card' }, h('div', { class: 'eyebrow' }, 'Resumo visual da semana'), h('p', { class: 'xs mu', style: { margin: '4px 0 8px' } }, 'Horas ocupadas por dia (amarelo = dia pesado).'), barChart(perDay, { h: 190, unit: 'h', label: 'Horas ocupadas por dia', ref: undefined }))),
-    h('div', { class: 'grid g4' }, [['Dedicadas ao CITi (reservado)', C.fmtH(w.citi) + 'h'], ['Horas ocupadas', C.fmtH(w.occupied) + 'h'], ['Tempo livre', C.fmtH(w.free) + 'h'], ['Descanso preservado', C.fmtH(w.rest) + 'h'], ['Meta mínima', w.goal + 'h']].map(([a, b]) => h('div', { class: 'card kpi' }, h('span', { class: 'mu sm' }, a), h('b', null, b)))),
+    h('div', { class: 'grid g4' }, [['Dedicadas ao CITi (reservado)', C.fmtH(w.citi) + 'h'], ['Trabalho (75%)', C.fmtH(w.core) + 'h'], ['Descanso (25%)', C.fmtH(w.rest) + 'h'], ['Meta mínima', w.goal + 'h']].map(([a, b]) => h('div', { class: 'card kpi' }, h('span', { class: 'mu sm' }, a), h('b', null, b)))),
     h('div', { class: 'grid g2' },
       h('div', { class: 'card col' }, h('h3', null, 'Próximos compromissos'), upcoming.map(({ a, d }) => h('div', { class: 'row sp' }, h('div', { class: 'row' }, h('i', { class: 'dot', style: { background: C.CATS[a.category].color } }), h('div', null, h('b', null, a.title), h('div', { class: 'xs mu' }, `${d === 0 ? 'Hoje' : d === 1 ? 'Amanhã' : C.DAYS[a.day]} · ${hm(a.start)}–${hm(a.end)}`))), h('span', { class: 'pill' }, C.CATS[a.category].label)))),
       h('div', { class: 'card col' }, h('h3', null, 'Atenção'),
@@ -287,22 +286,15 @@ const agenda = page((root) => {
   document.addEventListener('keydown', key); onCleanup(() => document.removeEventListener('keydown', key));
   const draw = () => { clear(body); drawers[tab](); };
   const calendarCards = () => {
-    const ics = h('input', { type: 'file', class: 'inp', accept: '.ics,text/calendar' }); const g = h('div', { class: 'col' });
+    const ics = h('input', { type: 'file', class: 'inp', accept: '.ics,text/calendar' });
     const done = () => { tab = 'grade'; drawTabs(); draw(); };
-    const gcard = h('div', { class: 'card col' }, h('h3', null, 'Google Agenda (conexão direta)'), g); gcard.hidden = true;
+    const gcard = h('div', { class: 'card row sp' }, h('div', null, h('h3', null, 'Google Agenda automático'), h('p', { class: 'mu sm' }, 'Conecte uma vez e seus horários passam a vir (e ir) sozinhos.')), h('a', { class: 'btn pri', href: '#/google' }, 'Conectar Google Agenda'));
     body.append(h('div', { class: 'col', style: { marginTop: '16px' } },
       h('div', { class: 'card col' }, h('h3', null, 'Calendário (.ics): Google Agenda, Outlook, Apple'), h('p', { class: 'mu sm' }, 'Leve sua agenda para o calendário que você usa, ou traga eventos de lá. Você confere tudo antes de adicionar.'),
         h('div', { class: 'grid g2' },
           h('div', { class: 'col' }, h('b', { class: 'sm' }, 'Exportar'), h('p', { class: 'xs mu' }, 'Gera um arquivo .ics com a sua semana-modelo (repete toda semana).'), h('div', null, h('button', { class: 'btn', onClick: () => { if (!store.acts.length) return toast('Sua agenda está vazia.', 'err'); const a = h('a', { href: URL.createObjectURL(new Blob([exportICS(store.acts, store.week)], { type: 'text/calendar' })), download: 'agenda-citi.ics' }); document.body.append(a); a.click(); a.remove(); toast('Arquivo .ics gerado. Importe-o no seu calendário.'); } }, 'Exportar minha agenda (.ics)'))),
           h('div', { class: 'col' }, h('b', { class: 'sm' }, 'Importar'), h('p', { class: 'xs mu' }, 'No Google Agenda: Configurações → Importar e exportar → Exportar. Depois escolha o arquivo aqui.'), ics, h('div', null, h('button', { class: 'btn pri', onClick: async () => { const f = ics.files[0]; if (!f) return toast('Escolha um arquivo .ics.', 'err'); const r = parseICS(await f.text(), store.week); if (!r.rows.length) return toast('Nenhum evento aproveitável neste arquivo. ' + (r.errors[0] || ''), 'wa'); if (r.errors.length) toast(r.errors[0], 'wa'); reviewModal(r.rows, 'arquivo .ics', done); } }, 'Importar .ics'))))),
       gcard));
-    load(g, async () => {
-      const st = await GET('/api/google/status');
-      if (!st.configured) return h('span');
-      gcard.hidden = false;
-      if (!st.connected) return h('div', { class: 'col' }, h('p', { class: 'mu sm' }, 'Conecte sua conta Google (somente leitura) para trazer os eventos da semana exibida. Nada é salvo sem sua conferência.'), h('div', null, h('button', { class: 'btn pri', onClick: async () => { try { location.href = (await GET('/api/google/auth')).url; } catch (e) { toast(e.message, 'err'); } } }, 'Conectar ao Google Agenda')));
-      return h('div', { class: 'col' }, h('span', { class: 'pill ok' }, '✓ conectado'), h('div', null, h('button', { class: 'btn pri', onClick: async () => { try { const r = await GET('/api/google/events?week=' + store.week); if (!r.rows.length) return toast('Nenhum evento com horário nessa semana.', 'wa'); reviewModal(r.rows, 'Google Agenda', done); } catch (e) { toast(e.message, 'err'); } } }, 'Importar eventos da semana exibida')));
-    });
   };
   const drawers = {
     grade() {
@@ -314,7 +306,7 @@ const agenda = page((root) => {
       const refresh = () => {
         undoB.disabled = !store.past.length; redoB.disabled = !store.future.length; undoB.title = store.past.length ? `Desfazer: ${store.past.at(-1).label}` : 'Nada para desfazer'; redoB.title = store.future.length ? `Refazer: ${store.future.at(-1).label}` : 'Nada para refazer';
         const w = calcWeek(store.week); const conf = C.findConflicts(store.acts); const hv = C.heavyDays(store.acts, ctxFor(store.week).holidays, store.week);
-        clear(kp).append(...[['Reservado para o CITi', C.fmtH(w.citi) + 'h de ' + w.goal + 'h', w.meets ? 'ok' : 'wa'], ['Descanso (25% do CITi)', C.fmtH(w.rest) + 'h', ''], ['Meta mínima', w.goal + 'h', ''], ['Tempo livre', C.fmtH(w.free) + 'h', ''], ['Ocupado (sem duplicar)', C.fmtH(w.occupied) + 'h', '']].map(([a, b, c]) => h('div', { class: 'card kpi', style: { padding: '12px 16px' } }, h('span', { class: 'mu xs' }, a), h('b', { class: c === 'ok' ? 'g-t' : '', style: { fontSize: '1.4rem', color: c === 'wa' ? 'var(--wa)' : '' } }, b))));
+        clear(kp).append(...[['Reservado para o CITi', C.fmtH(w.citi) + 'h de ' + w.goal + 'h', w.meets ? 'ok' : 'wa'], ['Trabalho (75%)', C.fmtH(w.core) + 'h', ''], ['Descanso (25%)', C.fmtH(w.rest) + 'h', ''], ['Meta mínima', w.goal + 'h', '']].map(([a, b, c]) => h('div', { class: 'card kpi', style: { padding: '12px 16px' } }, h('span', { class: 'mu xs' }, a), h('b', { class: c === 'ok' ? 'g-t' : '', style: { fontSize: '1.4rem', color: c === 'wa' ? 'var(--wa)' : '' } }, b))));
         clear(alerts); if (conf.size) alerts.append(h('div', { class: 'alertbox rd sm' }, `${conf.size} atividade(s) com sobreposição de horário (contorno vermelho). Sobreposições não são contadas em dobro no cálculo.`)); if (hv.length) alerts.append(h('div', { class: 'alertbox wa sm' }, hv[0].message, hv.length > 1 ? ` Outros dias pesados: ${hv.slice(1).map((d) => C.DAYS[d.day]).join(', ')}.` : '', ' ', h('a', { href: '#/planejador' }, 'Ver motivos e sugestões')));
         if (!store.acts.length) alerts.append(h('div', { class: 'alertbox sm' }, 'Sua agenda está vazia. Clique em um horário da grade, importe uma grade ou use o assistente de IA.'));
         clear(gridHost).append(buildGrid());
@@ -362,25 +354,21 @@ const disponibilidade = page((root) => {
           h('div', { class: 'grid g2' }, availabilityCard(store.week),
             h('div', { class: 'card col' }, h('h3', null, 'Como o cálculo é feito'),
               h('table', null, h('tbody', null, [
-                [`Tempo total na janela: ${w.perDay.filter((d) => d.work).length} dia(s) útil(eis) × ${C.fmtH((st.settings.winEnd - st.settings.winStart) / 60)}h (${C.fmtT(st.settings.winStart)}–${C.fmtT(st.settings.winEnd)})${w.holidays.some((d) => !d.work && st.settings.days.includes(d.day)) ? ' — feriados não contam' : ''}`, C.fmtH(w.total) + 'h'],
-                ['− Compromissos dentro da janela (sem contar em dobro)', '−' + C.fmtH(w.occupied) + 'h'],
-                ['= Tempo livre (100%)', C.fmtH(w.free) + 'h'],
-                ['Horas reservadas por você como CITi (disponibilidade)', C.fmtH(w.citiRaw) + 'h'],
+                ['1. Horas que você reservou para o CITi (blocos "CITi" na agenda)', C.fmtH(w.citiRaw) + 'h'],
+                w.holidayBooked > 0.05 ? ['   · das quais em feriado (contam normalmente, é folga)', C.fmtH(w.holidayBooked) + 'h'] : null,
                 w.impact ? ['− Imprevistos comunicados', '−' + C.fmtH(w.impact) + 'h'] : null,
-                w.impact ? ['= Disponibilidade para o CITi', C.fmtH(w.citi) + 'h'] : null,
-                ['Dentro dessas horas: 75% de trabalho', C.fmtH(w.core) + 'h'],
-                ['Dentro dessas horas: 25% de descanso/flexibilidade', C.fmtH(w.rest) + 'h'],
-                ['Conferência: cabe no tempo livre?', `${C.fmtH(w.citiRaw)}h de ${C.fmtH(w.free)}h livres ${w.fits ? '✓' : '✗ excede'}`],
-                w.citi < w.goal - 0.05 ? ['Ainda a reservar para a meta', C.fmtH(w.goal - w.citi) + 'h'] : null].filter(Boolean).map(([a, b]) => h('tr', null, h('td', null, a), h('td', { style: { textAlign: 'right', fontWeight: 700 } }, b))))),
-              Object.keys(w.byCat).length ? h('div', { class: 'xs' }, h('span', { class: 'mu' }, 'Compromissos dentro da janela: '), Object.entries(w.byCat).map(([k, v]) => `${C.CATS[k].label} ${C.fmtH(v)}h`).join(' · ')) : null,
-              w.outside > 0.05 ? h('div', { class: 'alertbox wa xs' }, `${C.fmtH(w.outside)}h cadastradas fora da janela (${C.DAYS_SHORT.filter((_, i) => st.settings.days.includes(i)).join('–')}, ${C.fmtT(st.settings.winStart)}–${C.fmtT(st.settings.winEnd)}) não entram no cálculo.`) : null,
-              h('p', { class: 'xs mu' }, 'Só conta o período configurado (padrão: segunda a sexta, das 8h às 19h). Atividades sobrepostas ou duplicadas são unidas (não contam em dobro). Atividades CITi não reduzem o tempo livre. Resultados são arredondados na tela; o cálculo mantém a precisão total.'))),
+                w.impact ? ['= Horas para o CITi', C.fmtH(w.citi) + 'h'] : null,
+                ['2. Meta mínima da semana' + (w.exam ? ' (semana de prova)' : ''), w.goal + 'h'],
+                ['3. Situação', w.meets ? `na meta (+${C.fmtH(w.citi - w.goal)}h)` : `abaixo da meta (faltam ${C.fmtH(w.gap)}h)`],
+                ['4. Dessas horas, 75% são de trabalho', C.fmtH(w.core) + 'h'],
+                ['5. Dessas horas, 25% são de descanso/flexibilidade', C.fmtH(w.rest) + 'h']].filter(Boolean).map(([a, b]) => h('tr', null, h('td', null, a), h('td', { style: { textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' } }, b))))),
+              h('p', { class: 'xs mu' }, `Exemplo: 20h reservadas = 15h de trabalho + 5h de descanso/flexibilidade. O tempo livre da sua agenda não entra nessa conta. Só contam blocos CITi de segunda a sexta, das 8h às 19h; blocos sobrepostos não contam em dobro.`))),
           h('div', { class: 'grid g3' },
             h('div', { class: 'card kpi' }, h('span', { class: 'mu sm' }, 'Disponibilidade (reservada)'), h('b', null, C.fmtH(w.citi) + 'h')),
             h('div', { class: 'card kpi' }, h('span', { class: 'mu sm' }, 'Meta mínima' + (w.exam ? ' (semana excepcional)' : '')), h('b', null, w.goal + 'h')),
             h('div', { class: 'card kpi' }, h('span', { class: 'mu sm' }, 'Disponibilidade confirmada'), h('b', null, st.confirmation ? C.fmtH(st.confirmation.citi_hours) + 'h' : '—'), st.confirmation ? h('span', { class: 'xs mu' }, `em ${fmtDT(st.confirmation.confirmed_at)} (semana de ${C.fmtDM(st.confirmation.week_start)})`) : null)),
           !w.meets && store.acts.length ? h('div', { class: 'alertbox wa' }, C.MIN_MSG, h('div', { class: 'row', style: { marginTop: '8px' } }, h('a', { class: 'btn sm', href: '#/agenda' }, 'Revisar agenda'), h('button', { class: 'btn sm', onClick: () => { tab = 'imprevistos'; drawTabs(); draw(); } }, 'Comunicar GG'))) : null,
-          h('div', { class: 'card' }, h('h3', { style: { marginBottom: '8px' } }, 'Horas livres por dia'), barChart(w.perDay.filter((d) => d.work).map((d) => ({ label: C.DAYS_SHORT[d.day], value: d.free * C.DEFAULTS.citiPct, color: d.hol && d.hol.kind !== 'facultativo' ? '#5B9DF2' : '#42DD7B' })), { unit: 'h CITi', ref: w.goal / Math.max(1, store.st.settings.days.length), refLabel: 'média diária da meta', label: 'Horas CITi possíveis por dia' })),
+          h('div', { class: 'card' }, h('h3', { style: { marginBottom: '8px' } }, 'Horas CITi por dia'), barChart(w.perDay.filter((d) => st.settings.days.includes(d.day)).map((d) => ({ label: C.DAYS_SHORT[d.day], value: d.citi, color: d.hol && d.hol.kind !== 'facultativo' ? '#5B9DF2' : '#42DD7B' })), { unit: 'h CITi', ref: w.goal / Math.max(1, store.st.settings.days.length), refLabel: 'média diária da meta', label: 'Horas CITi reservadas por dia' })),
           h('div', { class: 'row' }, h('button', { class: 'btn pri', disabled: !store.acts.length, onClick: async (e) => { try { if (store.unsynced) await doSave(); const r = await POST('/api/confirm'); toast(r.meets ? 'Disponibilidade confirmada!' : 'Confirmada, porém abaixo da meta mínima. Considere comunicar GG.', r.meets ? '' : 'wa'); await redraw(); } catch (x) { toast(x.message, 'err'); } } }, icon('check', 16), 'Confirmar disponibilidade'), h('span', { class: 'xs mu' }, 'A confirmação registra uma foto da sua agenda atual. O rascunho continua independente.')));
       };
       store.listeners.add(dr); onCleanup(() => store.listeners.delete(dr)); dr(); body.append(h('div', { class: 'col' }, wn, host));
@@ -598,4 +586,33 @@ const perfil = page(async () => {
       h('div', { class: 'card col' }, h('h3', null, 'Histórico de alterações'), hist.length ? h('div', { class: 'col', style: { maxHeight: '320px', overflow: 'auto' } }, hist.map((x) => h('div', { class: 'row sp sm' }, h('span', null, x.action, x.detail ? h('span', { class: 'mu' }, ' · ' + x.detail) : null), h('span', { class: 'xs mu' }, fmtDT(x.created_at))))) : empty('Sem registros.'))));
 });
 
-export const memberPages = { inicio, agenda, disponibilidade, planejador, checkin, notificacoes, perfil };
+const google = page(async () => {
+  const host = h('div', { class: 'col' });
+  const draw = async () => {
+    let g; try { g = await GET('/api/gcal'); } catch (e) { clear(host).append(errBox(e.message)); return; }
+    let oa = { configured: false, connected: false }; try { oa = await GET('/api/google/status'); } catch { /* */ }
+    const url = h('input', { class: 'inp', placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics', autocomplete: 'off' });
+    const busy = (btn, fn) => async () => { btn.disabled = true; try { await fn(); } catch (e) { toast(e.message, 'err'); } btn.disabled = false; };
+    const bSave = h('button', { class: 'btn pri' }, 'Conectar e sincronizar'); bSave.onclick = busy(bSave, async () => { const r = await PUT('/api/gcal', { url: url.value }); toast(`Conectado: ${r.count} evento(s) trazidos do Google.`); await refreshState(); draw(); });
+    const bSync = h('button', { class: 'btn' }, 'Sincronizar agora'); bSync.onclick = busy(bSync, async () => { const r = await POST('/api/gcal/sync'); if (r.last_error) toast(r.last_error, 'err'); else toast(`${r.count} evento(s) sincronizados.`); await refreshState(); draw(); });
+    const bOff = h('button', { class: 'btn dng' }, 'Desconectar'); bOff.onclick = busy(bOff, async () => { await DEL('/api/gcal'); toast('Google Agenda desconectado.'); await refreshState(); draw(); });
+    const bFeed = h('button', { class: 'btn pri' }, g.feedUrl ? 'Gerar novo link (invalida o anterior)' : 'Gerar meu link'); bFeed.onclick = busy(bFeed, async () => { await POST('/api/gcal/feed'); draw(); });
+    const step = (n, t) => h('li', null, t);
+    clear(host).append(
+      h('div', { class: 'grid g2' },
+        h('div', { class: 'card col' }, h('h3', null, '1. Trazer seus horários do Google (automático)'),
+          g.connected ? [h('div', { class: `alertbox ${g.last_error ? 'wa' : 'ok'} sm` }, g.last_error ? `Última tentativa falhou: ${g.last_error}` : `✓ Conectado · ${g.count} evento(s) nos próximos meses · última sincronização ${g.last_sync ? fmtDT(g.last_sync) : '—'}`), h('p', { class: 'xs mu' }, `Agenda: ${g.link}. Os eventos aparecem em "Minha agenda" como blocos cinza listrados (somente leitura), na semana em que acontecem. A sincronização é automática a cada 30–60 minutos e sempre que você abre o app.`), h('div', { class: 'row' }, bSync, bOff)]
+            : [h('ol', { class: 'col sm', style: { paddingLeft: '18px' } }, step(1, 'Abra o Google Agenda no computador (calendar.google.com).'), step(2, 'Clique na engrenagem ⚙ → Configurações.'), step(3, 'À esquerda, em "Configurações das minhas agendas", clique na sua agenda.'), step(4, 'Desça até "Integrar agenda" e copie o "Endereço secreto no formato iCal".'), step(5, 'Cole abaixo e clique em Conectar.')),
+              field('Endereço secreto no formato iCal', url), h('div', null, bSave),
+              h('p', { class: 'xs mu' }, 'O endereço é guardado só no servidor e nunca é exibido completo. Não compartilhe com ninguém. Se vazar, redefina-o no Google (mesma tela).')]),
+        h('div', { class: 'card col' }, h('h3', null, '2. Levar sua agenda CITi para o Google (automático)'),
+          h('p', { class: 'mu sm' }, 'Gere um link e assine no Google Agenda. Tudo que você mudar aqui aparece lá sozinho (o Google atualiza agendas assinadas a cada poucas horas).'),
+          g.feedUrl ? [h('input', { class: 'inp', readonly: true, value: g.feedUrl, onFocus: (e) => e.target.select() }), h('div', { class: 'row' }, h('button', { class: 'btn', onClick: () => { navigator.clipboard?.writeText(g.feedUrl); toast('Link copiado.'); } }, 'Copiar link'), bFeed, h('button', { class: 'btn dng', onClick: async () => { await DEL('/api/gcal/feed'); draw(); } }, 'Desativar link')),
+            h('ol', { class: 'col sm', style: { paddingLeft: '18px' } }, step(1, 'No Google Agenda, ao lado de "Outras agendas", clique em +.'), step(2, 'Escolha "Do URL" e cole o link acima.'), step(3, 'Clique em "Adicionar agenda". Pronto!'))] : h('div', null, bFeed),
+          h('p', { class: 'xs mu' }, 'Quem tiver o link vê seus horários. Gere um novo link para invalidar o anterior.'))),
+      ...[oa.configured ? h('div', { class: 'card col' }, h('h3', null, 'Conexão por conta Google (OAuth)'), oa.connected ? h('div', null, h('button', { class: 'btn', onClick: async () => { try { const r = await GET('/api/google/events?week=' + store.week); if (!r.rows.length) return toast('Nenhum evento com horário nessa semana.', 'wa'); reviewModal(r.rows, 'Google Agenda', () => { location.hash = '#/agenda'; }); } catch (e) { toast(e.message, 'err'); } } }, 'Importar eventos da semana')) : h('div', null, h('button', { class: 'btn', onClick: async () => { try { location.href = (await GET('/api/google/auth')).url; } catch (e) { toast(e.message, 'err'); } } }, 'Entrar com Google'))) : null].filter(Boolean));
+  };
+  host.append(loading()); draw();
+  return h('div', null, h('div', { class: 'ph' }, h('div', null, h('div', { class: 'eyebrow' }, 'Integração'), h('h1', null, 'Google Agenda'), h('p', { class: 'mu sm' }, 'Conecte uma vez: seus compromissos do Google entram sozinhos na sua agenda, e sua agenda CITi vai sozinha para o Google.'))), host);
+});
+export const memberPages = { google, inicio, agenda, disponibilidade, planejador, checkin, notificacoes, perfil };
