@@ -10,7 +10,8 @@
 //   se falhar, o usuário recebe uma mensagem de erro clara e a fila é reenviada automaticamente.
 // - Nada aqui apaga ou recria tabelas no Supabase: só insere/atualiza/exclui as linhas que o app alterou.
 //
-// Variáveis: SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY (chave secreta, só no servidor).
+// Variáveis: SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY (chave secreta, só no servidor): aceita a
+// chave nova "secret" (sb_secret_…) ou a antiga "service_role" (eyJ…).
 // Limitação: uma única instância do servidor por banco (é o caso do Render/Railway com 1 instância).
 import { db, q } from './db.js';
 
@@ -31,12 +32,12 @@ const pkOf = (t) => columns(t).filter((c) => c.pk > 0).sort((a, b) => a.pk - b.p
 async function rest(method, path, body, headers = {}) {
   let r;
   try {
-    r = await fetch(`${BASE}/rest/v1/${path}`, { method, headers: { apikey: KEY, authorization: `Bearer ${KEY}`, 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+    r = await fetch(`${BASE}/rest/v1/${path}`, { method, headers: { apikey: KEY, ...(KEY.startsWith('eyJ') ? { authorization: `Bearer ${KEY}` } : {}), 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000) });
   } catch (e) { throw new Error(`Sem conexão com o Supabase (${e.name === 'TimeoutError' ? 'tempo esgotado' : e.message}).`); }
   if (!r.ok) {
     const txt = await r.text(); let msg = txt; try { const j = JSON.parse(txt); msg = j.message || j.hint || txt; } catch { /* */ }
     if (r.status === 404 || /PGRST205|does not exist|schema cache/i.test(txt)) throw new Error(`A tabela "${path.split('?')[0]}" não existe no Supabase. Rode o arquivo supabase/schema.sql no SQL Editor do Supabase.`);
-    if (r.status === 401 || r.status === 403) throw new Error('O Supabase recusou a chave. Confira SUPABASE_SERVICE_ROLE_KEY (use a chave service_role, não a anon).');
+    if (r.status === 401 || r.status === 403) throw new Error('O Supabase recusou a chave. Confira SUPABASE_SERVICE_ROLE_KEY (use a chave secreta sb_secret_… ou a service_role, nunca a publishable/anon).');
     throw new Error(`Supabase respondeu ${r.status}: ${String(msg).slice(0, 200)}`);
   }
   if (r.status === 204) return null;
