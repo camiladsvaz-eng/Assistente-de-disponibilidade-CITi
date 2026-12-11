@@ -1,3 +1,6 @@
+# Dados permanentes: configure no painel (Environment) as variáveis secretas
+# SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY (veja README → Banco de dados permanente).
+# Sem elas, os dados ficam só em DB_PATH (/tmp), que é apagado a cada deploy/reinício.
 services:
   - type: web
     name: simulador-disponibilidade-citi

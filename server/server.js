@@ -7,6 +7,7 @@ import { seedDemo } from './seed.js';
 import * as C from '../public/shared/calc.js';
 import { parseRoutine, parseScheduleText } from '../public/shared/nlp.js';
 import * as AN from './analytics.js';
+import * as PERSIST from './persist.js';
 import { expandICS, exportICS } from '../public/shared/ics.js';
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../../public');
@@ -17,12 +18,14 @@ const SECURE = process.env.COOKIE_SECURE === 'true';
 // Dados de exemplo apenas para desenvolvimento/testes: SEED_DEMO_DATA=true
 function ensureAdmin() {
   if (q.get('SELECT 1 x FROM users')) return;
-  if (process.env.SEED_DEMO_DATA === 'true') { seedDemo(); console.log('Base de demonstração (desenvolvimento) criada.'); return; }
+  if (process.env.SEED_DEMO_DATA === 'true') { if (PERSIST.enabled) { console.warn('[dados] SEED_DEMO_DATA ignorado: com Supabase configurado nunca são criados dados fictícios.'); } else { seedDemo(); console.log('Base de demonstração (desenvolvimento) criada.'); return; } }
   const email = (process.env.ADMIN_EMAIL || 'gg@citi.demo').toLowerCase(); let pw = process.env.ADMIN_PASSWORD;
   if (!pw) { if (DEMO) pw = 'Demo@1234'; else { pw = 'Gg' + newToken().slice(0, 10) + '9'; console.log(`[admin] Conta de GG criada: ${email} / senha temporária: ${pw} (troque em Configurações)`); } }
   q.run('INSERT INTO users(email,name,role,pass_hash,demo,created_at) VALUES(?,?,?,?,?,?)', email, 'Gente e Gestão', 'GG', hashPassword(pw), DEMO && !process.env.ADMIN_PASSWORD ? 1 : 0, now());
 }
+await PERSIST.init(); // carrega os dados permanentes do Supabase antes de atender requisições
 ensureAdmin();
+await PERSIST.flush().catch((e) => console.error('[dados] não foi possível gravar a conta inicial no Supabase:', e.message));
 const origin = (req) => process.env.PUBLIC_URL || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
 
 // ---------- utilidades ----------
@@ -66,7 +69,7 @@ function sessionUser(req) {
 const routes = [];
 const R = (method, path, role, fn) => routes.push({ method, re: new RegExp('^' + path.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), role, fn });
 
-R('GET', '/api/health', null, () => ({ ok: true }));
+R('GET', '/api/health', null, () => ({ ok: true, storage: PERSIST.status.mode, pending: PERSIST.pending(), lastSave: PERSIST.status.lastFlush, lastError: PERSIST.status.lastError }));
 R('GET', '/api/demo', null, () => (DEMO && !process.env.ADMIN_PASSWORD ? { demo: true, accounts: [{ role: 'GG', label: 'GG (administração)', email: (process.env.ADMIN_EMAIL || 'gg@citi.demo').toLowerCase(), password: 'Demo@1234' }] } : { demo: false }));
 R('GET', '/api/session', null, ({ user }) => ({ user: user ? userRow(user) : null }));
 R('POST', '/api/login', null, ({ body, req, res }) => {
@@ -592,6 +595,8 @@ async function api(req, res, url) {
   if (!['GET', 'HEAD'].includes(req.method)) { if (!String(req.headers['content-type'] || '').includes('application/json')) throw new HttpError(415, 'Content-Type deve ser application/json.'); body = await readBody(req); }
   const m = route.re.exec(url.pathname);
   const out = await route.fn({ req, res, user, body, params: m.groups || {}, query: Object.fromEntries(url.searchParams) });
+  // Escritas só são confirmadas ao usuário depois de gravadas no banco permanente.
+  if (req.method !== 'GET' && PERSIST.enabled) { try { await PERSIST.flush(); } catch (e) { console.error('[dados] falha ao salvar no Supabase:', e.message); throw new HttpError(503, 'Não foi possível salvar no banco de dados agora. Sua alteração ficou guardada no servidor e será reenviada automaticamente; confira em instantes e, se persistir, avise quem administra a plataforma.'); } }
   if (out && out.__raw) return send(res, 200, out.__raw.body, { 'Content-Type': out.__raw.type, 'Cache-Control': 'no-store' });
   if (out && out.__redirect) { res.writeHead(302, { ...SEC, Location: out.__redirect }); return res.end(); }
   sendJson(res, 200, out ?? ok());

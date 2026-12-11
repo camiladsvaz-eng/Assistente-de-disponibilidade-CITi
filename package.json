@@ -3,10 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "start": "node server/server.js",
-    "seed": "node server/seed.js --reset",
-    "test": "node tests/run.js"
+    "seed:dev": "node server/seed.js",
+    "supabase:schema": "node server/supabase-schema.js > supabase/schema.sql",
+    "test": "node tests/run.js && node tests/persist.mjs"
   }
 }

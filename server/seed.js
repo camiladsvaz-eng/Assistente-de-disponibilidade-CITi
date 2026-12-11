@@ -127,6 +127,8 @@ export function seedDemo() {
 }
 
 if (process.argv[1] && process.argv[1].endsWith('seed.js')) {
+  // Proteção: o reset só roda em banco local de desenvolvimento, nunca com Supabase/produção.
+  if (process.argv.includes('--reset') && (process.env.SUPABASE_URL || process.env.NODE_ENV === 'production' || !process.argv.includes('--apagar-dados-locais'))) { console.error('Reset bloqueado: só é permitido em desenvolvimento, sem Supabase, com --reset --apagar-dados-locais.'); process.exit(1); }
   if (process.argv.includes('--reset')) for (const t of ['gg_alerts', 'simulations', 'history', 'notifications', 'checkins', 'incidents', 'personal_dates', 'exam_weeks', 'confirmations', 'agendas', 'squad_events', 'resets', 'sessions', 'users', 'squads', 'settings']) q.run(`DELETE FROM ${t}`);
   if (!q.get('SELECT 1 x FROM users')) { seedDemo(); console.log('Base de demonstração criada.'); } else console.log('Já existem usuários. Use --reset.');
 }

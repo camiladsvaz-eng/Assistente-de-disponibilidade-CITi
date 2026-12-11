@@ -16,6 +16,14 @@ Sem dados fictícios: o servidor cria apenas **uma conta de GG** na primeira exe
 - **Membros** criam a própria conta pela tela de login e cadastram a agenda.
 - `SEED_DEMO_DATA=true` (só desenvolvimento/testes) popula 3 squads, 21 membros e dados fictícios (`membro@citi.demo`, `novo@citi.demo`, senha `Demo@1234`).
 
+## Banco de dados permanente (Supabase)
+Sem Supabase, os dados ficam só no arquivo SQLite (`DB_PATH`). No Render gratuito esse disco é apagado a cada deploy/reinício.
+1. Crie um projeto em supabase.com. Em **SQL Editor → New query**, cole `supabase/schema.sql` e clique em **Run**. O script só cria tabelas e nunca apaga dados; pode rodar de novo sem problema.
+2. Em **Project Settings → API**, copie a **Project URL** e a chave **service_role** (secreta).
+3. Na hospedagem, configure `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` e faça o deploy.
+
+O Supabase passa a ser a fonte da verdade: na inicialização o servidor carrega tudo de lá para um cache SQLite local. Cada alteração é gravada no Supabase antes de o usuário receber a confirmação; se o Supabase falhar, aparece uma mensagem de erro e a alteração é reenviada automaticamente. Se o Supabase estiver vazio e houver um banco local com dados, eles são copiados uma única vez (sem duplicar). `/api/health` mostra `storage`, `pending` e `lastError`. Use uma única instância do servidor.
+
 ## Regras de cálculo
 Só conta a janela configurada (padrão **segunda a sexta, 8h–19h**; editável em Configurações). Horários de prova entram como ocupados; semanas de prova/intensas têm meta de 10h. Feriados nacionais e de Recife/PE (Data Magna, São João, N. Sra. do Carmo, N. Sra. da Conceição, 24/12 e 31/12 facultativos) são descontados.
 
@@ -30,6 +38,7 @@ Só conta a janela configurada (padrão **segunda a sexta, 8h–19h**; editável
 | `PUBLIC_URL` | — | URL pública usada nos links de convite / OAuth |
 | `SEED_DEMO_DATA` | — | `true` cria dados fictícios (apenas dev) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | — | Habilita Google Agenda (redirect: `PUBLIC_URL/api/google/callback`) |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | — | Banco permanente (recomendado em produção) |
 | `ANTHROPIC_API_KEY` | — | Opcional. Habilita a leitura de PDF/imagem da grade (OCR com IA). Modelo via `ANTHROPIC_MODEL` |
 
 ## Publicação
