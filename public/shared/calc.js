@@ -178,7 +178,8 @@ export function guessCategory(title) {
   if (/\b(citi|squad|sprint|daily|planning|retro|retrospectiva|gg|gente e gestao|onboarding|alinhamento|1:1|one on one|reuniao de projeto|cliente)\b/.test(s)) return 'citi';
   if (/\b(prova|provas|avaliacao|exame|1[ao] ee|2[ao] ee|segunda chamada|final|teste)\b/.test(s)) return 'prova';
   if (/\b(onibus|metro|uber|carona|desloc\w*|trajeto|transporte|ida|volta|viagem)\b/.test(s)) return 'deslocamento';
-  if (/\b(estud\w*|revis\w*|monitoria|lista de exercicios|grupo de estudo|biblioteca)\b/.test(s)) return 'estudo';
+  if (/\b(estud\w*|revis\w*|monitoria|exercicios?|lista de exercicios|grupo de estudo|biblioteca|leitura)\b/.test(s)) return 'estudo';
+  if (/^[A-ZÀ-Ú]{2,5}\s?\d{0,4}$/.test(raw.trim())) return 'aula'; // siglas de disciplina: GA, IP, IC, POO, IF672
   if (/\b(aula|aulas|disciplina|cadeira|turma|laboratorio|lab|seminario|palestra|calculo|algebra|algoritmos?|programacao|fisica|estatistica|sistemas|banco de dados|redes|engenharia|introducao|teoria|matematica|logica|projeto de)\b/.test(s) || /\b[A-Z]{2,4}\s?\d{3,4}\b/.test(raw)) return 'aula';
   if (/\b(academia|treino|consulta|dentista|medic\w*|terapia|psicolog\w*|igreja|missa|culto|aniversario|almoco|jantar|familia|futebol|corrida|natacao|ingles|curso|show|cinema|festa|casamento)\b/.test(s)) return 'pessoal';
   return 'outro';

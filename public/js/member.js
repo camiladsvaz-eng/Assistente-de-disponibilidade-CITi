@@ -16,7 +16,13 @@ const lsKey = () => `citi:draft:${store.st.me.id}`;
 const backup = () => { try { localStorage.setItem(lsKey(), JSON.stringify({ acts: store.acts, version: store.version, unsynced: store.unsynced, ts: Date.now() })); } catch { /* cheio */ } };
 const uid = () => 'a' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
-async function ensureState(force = false) {
+/** Limpa tudo que está em memória da conta anterior (troca de conta sem recarregar a página). */
+export function resetMemberStore() {
+  clearTimeout(store.timer); clearInterval(store.retry);
+  Object.assign(store, { st: null, acts: [], past: [], future: [], version: 0, saveState: 'saved', unsynced: false, timer: null, retry: null, lastLabel: '', saving: false, week: C.weekStart(C.todayISO()) });
+}
+async function ensureState(force = false, userId = null) {
+  if (userId != null && store.st && store.st.me.id !== userId) resetMemberStore();
   if (store.st && !force) return store.st;
   const prevUser = store.st?.me.id;
   const st = await GET('/api/member/state');
@@ -245,7 +251,7 @@ function availabilityCard(wk = store.week, big = true) {
 const page = (fn) => async (root, params, ctx) => {
   runCleanups();
   let result;
-  await load(root, async () => { await ensureState(); const out = await fn(root, params, ctx); result = out?.cleanup; return out.node || out; });
+  await load(root, async () => { await ensureState(false, ctx?.user?.id); const out = await fn(root, params, ctx); result = out?.cleanup; return out.node || out; });
   return () => { runCleanups(); result?.(); };
 };
 
@@ -260,7 +266,7 @@ const inicio = page(async (root) => {
       h('div', { class: 'grid g3' },
         h('a', { class: 'card', href: '#/planejador', style: { textDecoration: 'none', color: 'inherit' } }, icon('spark', 24), h('h3', null, 'Contar para a IA'), h('p', { class: 'mu sm' }, 'Descreva sua rotina por texto ou voz.')),
         h('a', { class: 'card', href: '#/agenda', style: { textDecoration: 'none', color: 'inherit' } }, icon('cal', 24), h('h3', null, 'Montar na grade'), h('p', { class: 'mu sm' }, 'Clique nos horários, copie dias, importe a grade.')),
-        h('a', { class: 'card', href: '#/agenda', style: { textDecoration: 'none', color: 'inherit' } }, icon('upload', 24), h('h3', null, 'Importar grade'), h('p', { class: 'mu sm' }, 'Cole o texto do SIGAA, envie um PDF/imagem ou um arquivo .ics.')))));
+        h('a', { class: 'card', href: '#/agenda', style: { textDecoration: 'none', color: 'inherit' } }, icon('upload', 24), h('h3', null, 'Importar grade'), h('p', { class: 'mu sm' }, 'Cole o texto da grade do SIGAA ou traga um arquivo .ics do seu calendário.')))));
   const heavy = C.heavyDays(store.acts, ctxFor(wk).holidays, wk);
   const now = new Date(); const dow = (now.getDay() + 6) % 7; const nowM = now.getHours() * 60 + now.getMinutes();
   const upcoming = store.acts.map((a) => { let d = (a.day - dow + 7) % 7; if (d === 0 && a.start < nowM) d = 7; return { a, d, k: d * 1440 + a.start }; }).filter((x) => x.a.category !== 'citi' || true).sort((x, y) => x.k - y.k).slice(0, 5);
@@ -326,7 +332,7 @@ const agenda = page((root) => {
       const out = h('div');
       const go = (r, src) => { if (!r.rows.length) { clear(out).append(h('div', { class: 'alertbox rd sm' }, 'Não foi possível identificar horários. Verifique o formato.', r.errors?.length ? h('ul', { class: 'clean' }, r.errors.slice(0, 5).map((x) => h('li', null, x))) : null)); return; } if (r.errors?.length) toast(`${r.errors.length} linha(s) ignorada(s).`, 'wa'); clear(out); reviewModal(r.rows, src, () => { tab = 'grade'; drawTabs(); draw(); }); };
       body.append(h('div', { class: 'col' },
-        h('div', { class: 'card col' }, h('h3', null, 'Colar texto (SIGAA, PDF copiado, planilha)'), h('p', { class: 'mu sm' }, 'Funciona sem serviços externos. Você confere tudo antes de adicionar.'), ta, h('div', null, h('button', { class: 'btn pri', onClick: async () => { try { go(await POST('/api/import/text', { text: ta.value }), 'texto colado'); } catch (e) { toast(e.message, 'err'); } } }, 'Interpretar texto')))
+        h('div', { class: 'card col' }, h('h3', null, 'Colar texto (SIGAA ou planilha)'), h('p', { class: 'mu sm' }, 'Funciona sem serviços externos. Você confere tudo antes de adicionar.'), ta, h('div', null, h('button', { class: 'btn pri', onClick: async () => { try { go(await POST('/api/import/text', { text: ta.value }), 'texto colado'); } catch (e) { toast(e.message, 'err'); } } }, 'Interpretar texto')))
       ), out);
     },
     datas() {

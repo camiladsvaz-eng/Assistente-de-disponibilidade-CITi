@@ -43,6 +43,15 @@ try {
   // assistente de IA
   await goHash('#/planejador'); await ev(`document.querySelector('.chat').parentElement.querySelector('textarea').value='Tenho aula segunda, quarta e sexta das oito ao meio-dia. Levo uma hora no deslocamento diário e quero estudar duas horas por dia.';[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Enviar')).click()`); await sleep(1200); results.push(['IA: proposta exibida', (await ev('document.body.innerText')).includes('Proposta para conferência'), '']); await shot('ia_proposta');
   // GG
+  // troca de conta sem recarregar: a conta nova não pode ver dados da anterior
+  { await goHash('#/perfil'); await sleep(800);
+    await ev("[...document.querySelectorAll('button.mi')].find(b=>b.textContent.includes('Sair')).click()"); await sleep(1500);
+    await ev("[...document.querySelectorAll('button,a')].find(b=>/Criar conta/.test(b.textContent)).click()"); await sleep(600);
+    const em = 'troca' + Date.now() + '@teste.com';
+    await ev(`(()=>{const m=document.querySelector('.modal');const i=m.querySelectorAll('input');const set=(el,v)=>{el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}))};set(i[0],'Conta Nova');set(i[1],'${em}');set(i[2],'senha1234x');[...m.querySelectorAll('button')].find(b=>b.textContent.trim()==='Criar conta').click();})()`); await sleep(2000);
+    await goHash('#/perfil'); await sleep(1200);
+    const vals = await ev("[...document.querySelectorAll('#page input')].map(i=>i.value).join('|')");
+    results.push(['troca de conta: perfil da conta nova (sem dados da anterior)', vals.includes('Conta Nova') && vals.includes(em) && !vals.includes('membro@citi.demo'), vals]); }
   await login('gg@citi.demo');
   for (const r of ['visao-geral', 'squads', 'squads/1', 'disponibilidade', 'match', 'checkins', 'imprevistos', 'alertas', 'membros', 'configuracoes']) await check('gg ' + r, '#/gg/' + r);
   await goHash('#/gg/match'); await ev(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Buscar horários')).click()`); await sleep(1500); results.push(['GG match: resultados', (await ev('document.getElementById("page").innerText')).includes('Horários comuns'), '']); await shot('gg_match_result');

@@ -1,5 +1,5 @@
 // Interpretador de rotina em português (regras locais, sem serviço externo).
-import { CATS, DAYS, DEFAULTS, addDays, weekStart, merge, fmtTH, fmtH, dayIntervals } from './calc.js';
+import { CATS, DAYS, DEFAULTS, addDays, weekStart, merge, fmtTH, fmtH, dayIntervals, guessCategory } from './calc.js';
 const fmtMin = (m) => (m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m / 60}h`);
 const hmin = (m) => `${Math.floor(m / 60)}h`;
 const dayName = (d) => DAYS[d].toLowerCase() + (d < 5 ? '-feira' : '');
@@ -102,6 +102,15 @@ export function parseRoutine(message, state = {}) {
   const existing = state.existing || [];
   const out = { examWeeks: [], incidents: [], questions, assumptions, reply, mode: 'add' };
 
+  // --- correção de categoria: "mude a categoria de IP para aula" ---
+  const cm = text.match(/categori\w*\s+(?:de|do|da|dos|das)\s+(.+?)\s+(?:para|pra|como)\s+(?:a\s+|o\s+)?([a-z]+)/);
+  if (cm && proposal.length) {
+    const W2 = { aula: 'aula', aulas: 'aula', estudo: 'estudo', estudos: 'estudo', deslocamento: 'deslocamento', pessoal: 'pessoal', citi: 'citi', prova: 'prova', provas: 'prova', outro: 'outro', outros: 'outro' };
+    const cat = W2[cm[2]]; const key = cm[1].trim();
+    if (!cat) questions.push('Categorias possíveis: aula, estudo, deslocamento, pessoal, CITi, prova ou outro.');
+    else { let n = 0, shown = cm[1]; proposal.forEach((x) => { if (norm(x.title) === key || norm(x.title).startsWith(key + ' ') || (key.length >= 3 && norm(x.title).includes(key))) { x.category = cat; if (!n) shown = x.title; n++; } }); if (n) { reply.push(`Mudei ${n} bloco(s) "${shown}" para ${CATS[cat].label}.`); out.mode = 'edit'; } else questions.push(`Não encontrei "${cm[1]}" na proposta.`); }
+    out.activities = proposal; return out;
+  }
   // --- correções por conversa ---
   const cmd = text.match(/^(?:por favor[, ]*)?(remov\w*|tir\w*|exclu\w*|apag\w*|delet\w*|cancel\w*|mud\w*|alter\w*|troc\w*|ajust\w*|corrig\w*|mov\w*|pass\w*)\b/);
   if (cmd && proposal.length) {
@@ -125,6 +134,22 @@ export function parseRoutine(message, state = {}) {
     out.activities = proposal; return out;
   }
 
+  // --- grade em lista ("Segunda - 8 as 10 Estudos / 10 as 12 GA …"): cada trecho vira um bloco com categoria ---
+  {
+    const lines = String(message).split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    const dayLines = lines.filter((l) => /^(seg|ter|qua|qui|sex|s[aá]b|dom)/i.test(norm(l)) && /\d/.test(l));
+    if (dayLines.length && dayLines.length >= Math.ceil(lines.length * 0.6)) {
+      const g = parseScheduleText(dayLines.join('\n'));
+      if (g.rows.length) {
+        const fresh = g.rows.map((r) => ({ ...r, src: 'ia' })); proposal.push(...fresh);
+        const seen = new Set(); proposal = proposal.filter((x) => { const k = [x.day, x.start, x.end, x.title].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
+        const by = {}; fresh.forEach((x) => { by[x.category] = (by[x.category] || 0) + 1; });
+        reply.push(`Identifiquei ${fresh.length} bloco(s): ${Object.entries(by).map(([k, n]) => `${n} ${CATS[k].label.toLowerCase()}`).join(', ')}. Confira as categorias na proposta: se alguma estiver errada, corrija antes de confirmar (por exemplo, "mude a categoria de IP para aula").`);
+        if (g.errors.length) questions.push(`Não entendi ${g.errors.length} linha(s): ${g.errors.slice(0, 2).join(' | ')}`);
+        out.activities = proposal; return out;
+      }
+    }
+  }
   // --- interpretação ---
   const sentences = text.split(/[.;!?\n]+/).map((s) => s.trim()).filter(Boolean);
   const clauses = sentences.flatMap((s) => s.split(CLAUSE_SPLIT));
@@ -221,6 +246,7 @@ export function parseRoutine(message, state = {}) {
 }
 
 /** Importação de grade a partir de texto colado (SIGAA, PDF copiado, planilha). Uma disciplina por linha. */
+const DAY_PREFIX = /(^|\s)(segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)(-feira)?s?\b|(^|\s)(seg|ter|qua|qui|sex|s[aá]b|dom)\b\.?/gi;
 export function parseScheduleText(raw) {
   const rows = []; const errors = [];
   for (const line0 of String(raw).split(/\n+/)) {
@@ -230,9 +256,21 @@ export function parseScheduleText(raw) {
     const ranges = []; const ass = []; RANGE.lastIndex = 0;
     line.replace(RANGE, (f, a, b) => { const x = parseTok(a), y = parseTok(b); if (x && y) { const st = resolveStart(x, ass); ranges.push([st, resolveEnd(y, st, ass)]); } return f; });
     if (!dd.days.length || !ranges.length) { errors.push(orig); continue; }
+    // Formato "Dia - 8 as 10 Estudos / 10 as 12 GA / …": cada trecho tem seu horário e seu nome.
+    const segs = orig.split(/\s*[\/;|]\s*/).filter((x) => x.trim());
+    if (segs.length >= 2 || ranges.length >= 2 || /^\s*(seg|ter|qua|qui|sex|s[aá]b|dom)/i.test(orig)) {
+      const ass2 = []; let ok = 0;
+      for (const sg of segs) {
+        const n = norm(sg); RANGE.lastIndex = 0; const m = RANGE.exec(n); if (!m) continue;
+        const x = parseTok(m[1]), y = parseTok(m[2]); if (!x || !y) continue; const st = resolveStart(x, ass2), en = resolveEnd(y, st, ass2);
+        let title = sg.replace(/(?:\b(?:das?|de|entre)\s+)?\b\d{1,2}(?:[:h]\d{2})?\s*h?(?:oras?)?\s*(?:às|as|a|ao|até|ate|-|–)\s*\d{1,2}(?:[:h]\d{2})?\s*h?(?:oras?)?(?![\w\d])/i, ' ').replace(DAY_PREFIX, ' ').replace(/^(\s*(e|a|,|-|–)\s+)+/i, ' ').replace(/^[\s\-–—:,.]+|[\s\-–—:,.]+$/g, '').replace(/\s+/g, ' ').trim() || 'Compromisso';
+        for (const d of dd.days) rows.push({ day: d, start: st, end: en, title: title.slice(0, 80), place: '', category: guessCategory(title) }); ok++;
+      }
+      if (ok) continue;
+    }
     let name = orig.split(/\s[-–—|;]\s|\s{2,}|\t|,\s*(?=\w+\s*\d)/)[0].replace(/\b(seg|ter|qua|qui|sex|s[aá]b|dom)\w*.*$/i, '').replace(/\d{1,2}[:h].*$/, '').trim() || 'Disciplina';
     const loc = (orig.match(/(?:sala|local|lab|bloco|CIn|E\d{3}|[A-Z]\d{3})\s*[\w-]*/i) || [''])[0].trim();
-    for (const d of dd.days) for (const [s, e] of ranges) rows.push({ day: d, start: s, end: e, title: name.slice(0, 80), place: loc.slice(0, 60), category: 'aula' });
+    for (const d of dd.days) for (const [s, e] of ranges) rows.push({ day: d, start: s, end: e, title: name.slice(0, 80), place: loc.slice(0, 60), category: (() => { const g = guessCategory(name); return g === 'outro' ? 'aula' : g; })() });
   }
   return { rows, errors };
 }

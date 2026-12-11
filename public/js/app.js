@@ -1,5 +1,5 @@
 import { h, clear, icon, GET, POST, toast, modal, field, load, initials, fmtDT, ApiError } from './core.js';
-import { memberPages, MEMBER_NAV } from './member.js';
+import { memberPages, MEMBER_NAV, resetMemberStore } from './member.js';
 import { ggPages, GG_NAV } from './gg.js';
 
 const app = document.getElementById('app');
@@ -8,7 +8,7 @@ export const session = () => user;
 
 async function boot() { try { user = (await GET('/api/session')).user; } catch { user = null; } route(); }
 window.addEventListener('hashchange', route);
-window.addEventListener('citi:unauth', () => { if (user) { user = null; shellFor = null; toast('Sua sessão expirou. Entre novamente.', 'wa'); route(); } });
+window.addEventListener('citi:unauth', () => { if (user) { resetMemberStore(); user = null; shellFor = null; toast('Sua sessão expirou. Entre novamente.', 'wa'); route(); } });
 
 function route() {
   const hash = location.hash.slice(1);
@@ -67,7 +67,7 @@ async function fillBell(pop) {
     if (user.role !== 'GG') pop.append(h('a', { href: '#/notificacoes', onClick: () => { pop.hidden = true; } }, 'Ver todas →'));
   } catch (e) { clear(pop).append(h('div', { class: 'errbox' }, e.message)); }
 }
-async function logout() { try { await POST('/api/logout'); } catch { /* */ } user = null; shellFor = null; location.hash = ''; route(); }
+async function logout() { try { await POST('/api/logout'); } catch { /* */ } resetMemberStore(); user = null; shellFor = null; location.hash = ''; route(); }
 
 // ---------- login ----------
 async function renderLogin() {
@@ -83,7 +83,7 @@ async function renderLogin() {
     if (!em.value.trim()) { err.textContent = 'Informe seu e-mail.'; em.classList.add('err'); em.focus(); return; }
     if (!pw.value) { err.textContent = 'Informe sua senha.'; pw.classList.add('err'); pw.focus(); return; }
     btn.disabled = true; btn.textContent = 'Entrando…';
-    try { user = (await POST('/api/login', { email: em.value.trim(), password: pw.value })).user; location.hash = ''; route(); }
+    try { resetMemberStore(); user = (await POST('/api/login', { email: em.value.trim(), password: pw.value })).user; location.hash = ''; route(); }
     catch (x) { err.textContent = x.message; pw.classList.add('err'); btn.disabled = false; btn.textContent = 'Entrar'; }
   };
   const form = h('form', { class: 'col', novalidate: true, onSubmit: (e) => { e.preventDefault(); doLogin(); } },
@@ -104,14 +104,14 @@ function forgotModal() {
 }
 function registerModal() {
   const n = h('input', { class: 'inp', autocomplete: 'name' }), e = h('input', { class: 'inp', type: 'email', autocomplete: 'email' }), p = h('input', { class: 'inp', type: 'password', autocomplete: 'new-password' }); const out = h('div', { class: 'fe' });
-  modal('Criar conta de membro', h('div', { class: 'col' }, field('Nome completo', n), field('E-mail', e), field('Senha (mín. 8 caracteres, com letras e números)', p), out), { foot: (close) => [h('button', { class: 'btn', onClick: close }, 'Cancelar'), h('button', { class: 'btn pri', onClick: async () => { out.textContent = ''; if (!n.value.trim() || !/.+@.+\..+/.test(e.value)) { out.textContent = 'Informe nome e e-mail válidos.'; return; } try { user = (await POST('/api/register', { name: n.value, email: e.value, password: p.value })).user; close(); location.hash = ''; route(); } catch (x) { out.textContent = x.message; } } }, 'Criar conta')] });
+  modal('Criar conta de membro', h('div', { class: 'col' }, field('Nome completo', n), field('E-mail', e), field('Senha (mín. 8 caracteres, com letras e números)', p), out), { foot: (close) => [h('button', { class: 'btn', onClick: close }, 'Cancelar'), h('button', { class: 'btn pri', onClick: async () => { out.textContent = ''; if (!n.value.trim() || !/.+@.+\..+/.test(e.value)) { out.textContent = 'Informe nome e e-mail válidos.'; return; } try { resetMemberStore(); user = (await POST('/api/register', { name: n.value, email: e.value, password: p.value })).user; close(); location.hash = ''; route(); } catch (x) { out.textContent = x.message; } } }, 'Criar conta')] });
 }
 async function renderInvite(token) {
   const n = h('input', { class: 'inp', autocomplete: 'name' }), p = h('input', { class: 'inp', type: 'password', autocomplete: 'new-password' }); const out = h('div', { class: 'fe' });
   let email = ''; try { email = (await GET('/api/invite/' + token)).email; } catch (x) { out.textContent = x.message; }
   clear(app).append(h('div', { class: 'login' }, h('div', { class: 'box', style: { gridColumn: '1/-1' } }, h('img', { src: '/logo.png', alt: 'CITi', style: { height: '48px', alignSelf: 'flex-start' } }), h('h1', null, 'Acesso de GG'),
     email ? [h('p', { class: 'mu sm' }, 'Você foi autorizado(a) a administrar a plataforma com o e-mail ', h('b', null, email), '. Crie sua conta e defina uma senha.'), field('Nome completo', n), field('Senha (mín. 8 caracteres, com letras e números)', p), out,
-      h('button', { class: 'btn pri', onClick: async () => { try { user = (await POST('/api/invite/accept', { token, name: n.value, password: p.value })).user; location.hash = ''; route(); } catch (x) { out.textContent = x.message; } } }, 'Criar conta e entrar')] : out, h('a', { href: '#' }, 'Ir para o login'))));
+      h('button', { class: 'btn pri', onClick: async () => { try { resetMemberStore(); user = (await POST('/api/invite/accept', { token, name: n.value, password: p.value })).user; location.hash = ''; route(); } catch (x) { out.textContent = x.message; } } }, 'Criar conta e entrar')] : out, h('a', { href: '#' }, 'Ir para o login'))));
 }
 function renderReset(token) {
   const p = h('input', { class: 'inp', type: 'password', autocomplete: 'new-password' }); const out = h('div', { class: 'fe' });

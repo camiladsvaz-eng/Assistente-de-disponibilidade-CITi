@@ -116,4 +116,12 @@ t('categoria: "Dentista" = pessoal', calc.guessCategory('Dentista') === 'pessoal
   r = await m.put('/api/gcal/category', { title: 'reunião xpto', category: 'citi' }); g = (await m.get('/api/member/state')).j.gcal; t('membro corrige a categoria (vale pelo título)', r.s === 200 && g[0].category === 'citi');
   const base = calc.weekCalc([], d0, {}); const withG = calc.weekCalc([], d0, { extra: calc.gcalActs(g, d0) }); t('evento do Google marcado como CITi conta nas horas', Math.abs(withG.citi - base.citi - 1) < 1e-9);
   r = await m.put('/api/gcal/category', { title: 'Reunião XPTO', category: 'auto' }); g = (await m.get('/api/member/state')).j.gcal; t('desfazer volta ao automático', g[0].category === 'outro'); }
+// grade em lista com várias atividades por dia
+{ const { parseScheduleText, parseRoutine } = await import('../public/shared/nlp.js');
+  const txt = 'Segunda - 8 as 10 Estudos / 10 as 12 GA / 14 as 16 IP / 20 as 22 CITi\nTerça - 13 as 15 IC\nSexta - 10 as 12 Exercícios\nSábado - 9 as 12 Estudos';
+  const g = parseScheduleText(txt).rows; const f = (d, s) => g.find((x) => x.day === d && x.start === s);
+  t('grade em lista: separa cada trecho', g.length === 7 && f(0, 600).title === 'GA' && f(0, 1200).title === 'CITi' && f(5, 540).title === 'Estudos');
+  t('grade em lista: categorias (estudo, aula, CITi)', f(0, 480).category === 'estudo' && f(0, 600).category === 'aula' && f(0, 1200).category === 'citi' && f(4, 600).category === 'estudo');
+  let ai = parseRoutine(txt, {}); t('assistente: mesma grade com categorias', ai.activities.length === 7 && ai.activities.some((x) => x.title === 'IP' && x.category === 'aula'));
+  ai = parseRoutine('mude a categoria de IP para estudo', { proposal: ai.activities }); t('assistente: corrige categoria por conversa', ai.activities.filter((x) => x.title === 'IP').every((x) => x.category === 'estudo')); }
 console.log(`\n${pass} ok, ${fail} falhas`); server.close(); process.exit(fail ? 1 : 0);
