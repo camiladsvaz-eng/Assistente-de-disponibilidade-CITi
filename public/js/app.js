@@ -63,7 +63,7 @@ async function fillBell(pop) {
     const r = await GET('/api/notifications'); clear(pop);
     pop.append(h('div', { class: 'row sp', style: { padding: '6px 12px' } }, h('b', null, 'Notificações'), r.unread ? h('button', { class: 'btn sm gh', onClick: async () => { await POST('/api/notifications/read', { all: true }); fillBell(pop); refreshBell(); } }, 'Marcar como lidas') : null));
     if (!r.items.length) pop.append(h('div', { class: 'empty sm' }, 'Nenhuma notificação.'));
-    r.items.slice(0, 6).forEach((n) => pop.append(h('a', { href: n.link || '#', onClick: async () => { await POST('/api/notifications/read', { ids: [n.id] }); pop.hidden = true; refreshBell(); } }, h('div', { style: { fontWeight: n.read ? 500 : 700 } }, n.title), h('div', { class: 'xs mu' }, fmtDT(n.created_at)))));
+    r.items.slice(0, 6).forEach((n) => pop.append(h('a', { href: n.link || '#', onClick: async () => { await POST('/api/notifications/read', { ids: [n.id] }); pop.hidden = true; refreshBell(); } }, h('div', { style: { fontWeight: n.read ? 500 : 700 } }, n.title), n.body ? h('div', { class: 'sm', style: { whiteSpace: 'pre-line', overflowWrap: 'anywhere', maxWidth: '300px' } }, n.body) : null, h('div', { class: 'xs mu' }, fmtDT(n.created_at)))));
     if (user.role !== 'GG') pop.append(h('a', { href: '#/notificacoes', onClick: () => { pop.hidden = true; } }, 'Ver todas →'));
   } catch (e) { clear(pop).append(h('div', { class: 'errbox' }, e.message)); }
 }

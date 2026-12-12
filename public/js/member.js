@@ -352,8 +352,9 @@ const agenda = page((root) => {
 
 // ---------- Disponibilidade ----------
 const TYPE_LABEL = { pessoal: 'Problema pessoal', grade: 'Mudança na grade acadêmica', doenca: 'Doença', prova: 'Semana de provas', compromisso: 'Compromisso extraordinário', outro: 'Outro imprevisto' };
-const disponibilidade = page((root) => {
-  let tab = 'calculo'; const body = h('div'); const tabs = h('div', { class: 'tabs', role: 'tablist' });
+const disponibilidade = page(async (root, params) => {
+  await refreshState(); // traz respostas recentes de GG
+  let tab = params?.[0] === 'imprevistos' ? 'imprevistos' : 'calculo'; const body = h('div'); const tabs = h('div', { class: 'tabs', role: 'tablist' });
   const TABS = [['calculo', 'Cálculo'], ['provas', 'Semanas de prova'], ['imprevistos', 'Mudanças e imprevistos'], ['simulador', 'Simulador de cenários'], ['diario', 'Diário de sustentabilidade']];
   const drawTabs = () => { clear(tabs); TABS.forEach(([k, t]) => tabs.append(h('button', { role: 'tab', class: tab === k ? 'on' : '', onClick: () => { tab = k; drawTabs(); draw(); } }, t))); };
   const draw = () => { clear(body); D[tab](); }; const redraw = async () => { await refreshState(); draw(); };
@@ -406,7 +407,7 @@ const disponibilidade = page((root) => {
       const list = st.incidents;
       body.append(h('div', { class: 'grid g2' }, h('div', { class: 'card col' }, h('h3', null, 'Comunicar mudança ou imprevisto'), field('Tipo de alteração', type), h('div', { class: 'grid g2' }, field('Data de início', a), field('Data de término', b)), field('Impacto: horas a menos por semana', imp), field('Observação', note), prev,
         h('div', null, h('button', { class: 'btn pri', onClick: async () => { try { await POST('/api/incidents', { type: type.value, start_date: a.value, end_date: b.value, impact_hours: +imp.value, note: note.value }); toast('Comunicação enviada. GG foi notificado e sua disponibilidade foi recalculada.'); note.value = ''; await redraw(); } catch (e) { toast(e.message, 'err'); } } }, 'Enviar comunicação'))),
-        h('div', { class: 'card col' }, h('h3', null, 'Minhas comunicações'), list.length ? list.map((i) => h('div', { class: 'alertbox' }, h('div', { class: 'row sp' }, h('b', null, TYPE_LABEL[i.type]), h('span', { class: `pill ${i.status === 'concluido' ? 'ok' : i.status === 'acompanhado' ? 'bl' : 'wa'}` }, { enviado: 'Enviado', visualizado: 'Visualizado por GG', acompanhado: 'Em acompanhamento', concluido: 'Concluído' }[i.status])), h('div', { class: 'xs mu' }, `${C.fmtDM(i.start_date)} a ${C.fmtDM(i.end_date)} · −${C.fmtH(i.impact_hours)}h/semana · enviado em ${fmtDT(i.created_at)}`), i.note ? h('div', { class: 'sm' }, i.note) : null, i.comments?.length ? h('div', { class: 'xs mu' }, 'Retorno de GG: ' + i.comments.map((c) => c.text).join(' · ')) : null)) : empty('Nenhuma comunicação enviada.'))));
+        h('div', { class: 'card col' }, h('h3', null, 'Minhas comunicações'), list.length ? list.map((i) => h('div', { class: 'alertbox' }, h('div', { class: 'row sp' }, h('b', null, TYPE_LABEL[i.type]), h('span', { class: `pill ${i.status === 'concluido' ? 'ok' : i.status === 'acompanhado' ? 'bl' : 'wa'}` }, { enviado: 'Enviado', visualizado: 'Visualizado por GG', acompanhado: 'Em acompanhamento', concluido: 'Concluído' }[i.status])), h('div', { class: 'xs mu' }, `${C.fmtDM(i.start_date)} a ${C.fmtDM(i.end_date)} · −${C.fmtH(i.impact_hours)}h/semana · enviado em ${fmtDT(i.created_at)}`), i.note ? h('div', { class: 'sm' }, i.note) : null, i.comments?.length ? h('div', { class: 'alertbox bl sm', style: { marginTop: '8px' } }, h('b', null, 'Resposta de GG'), i.comments.map((c) => h('div', { style: { marginTop: '4px' } }, c.text, h('span', { class: 'xs mu' }, ' · ' + fmtDT(c.at))))) : null)) : empty('Nenhuma comunicação enviada.'))));
     },
     simulador() { simulador(body, () => { draw(); }); },
     diario() { diario(body); },
@@ -580,7 +581,7 @@ const checkin = page((root) => {
 // ---------- Notificações ----------
 const notificacoes = page(async (root, p, ctx) => {
   const r = await GET('/api/notifications'); const wrap = h('div', { class: 'col' });
-  const draw = (items) => { clear(wrap); if (!items.length) { wrap.append(empty('Nenhuma notificação por aqui.')); return; } items.forEach((n) => wrap.append(h('div', { class: `alertbox ${n.read ? '' : 'ok'}` }, h('div', { class: 'row sp' }, h('b', null, n.title), h('span', { class: 'xs mu' }, fmtDT(n.created_at))), n.body ? h('div', { class: 'sm mu' }, n.body) : null, h('div', { class: 'row' }, n.link ? h('a', { class: 'sm', href: n.link }, 'Abrir →') : null, n.read ? null : h('button', { class: 'btn sm gh', onClick: async () => { await POST('/api/notifications/read', { ids: [n.id] }); n.read = 1; draw(items); ctx.refreshBell(); } }, 'Marcar como lida'))))); };
+  const draw = (items) => { clear(wrap); if (!items.length) { wrap.append(empty('Nenhuma notificação por aqui.')); return; } items.forEach((n) => wrap.append(h('div', { class: `alertbox ${n.read ? '' : 'ok'}` }, h('div', { class: 'row sp' }, h('b', null, n.title), h('span', { class: 'xs mu' }, fmtDT(n.created_at))), n.body ? h('div', { class: 'sm', style: { whiteSpace: 'pre-line', overflowWrap: 'anywhere' } }, n.body) : null, h('div', { class: 'row' }, n.link ? h('a', { class: 'sm', href: n.link }, 'Abrir →') : null, n.read ? null : h('button', { class: 'btn sm gh', onClick: async () => { await POST('/api/notifications/read', { ids: [n.id] }); n.read = 1; draw(items); ctx.refreshBell(); } }, 'Marcar como lida'))))); };
   draw(r.items);
   return h('div', null, h('div', { class: 'ph' }, h('div', null, h('div', { class: 'eyebrow' }, 'Central'), h('h1', null, 'Notificações')), h('button', { class: 'btn', onClick: async () => { await POST('/api/notifications/read', { all: true }); r.items.forEach((n) => (n.read = 1)); draw(r.items); ctx.refreshBell(); } }, 'Marcar todas como lidas')), wrap);
 });

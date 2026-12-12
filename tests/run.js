@@ -49,7 +49,7 @@ t('C5 recalcula (−6h)', Math.abs(mk(null).citi - c2.citi - 6) < 1e-9 || c2.cit
 const gg = await login('gg@citi.demo'); r = await gg.get('/api/notifications'); t('C5 GG recebeu notificação', r.j.items.some((n) => /imprevisto/i.test(n.title)));
 r = await gg.get('/api/gg/incidents'); const inc = r.j.items.find((i) => i.note === '' && i.type === 'doenca' && i.name === 'Diego Demo');
 r = await gg.patch(`/api/gg/incidents/${inc.id}`, { status: 'acompanhado', comment: 'ok' }); t('C5 GG atualiza status', r.j.ok);
-r = await m.get('/api/notifications'); t('C5 membro notificado do status', r.j.items.some((n) => /Atualização/.test(n.title)));
+r = await m.get('/api/notifications'); t('C5 membro notificado do status', r.j.items.some((n) => /comentou/.test(n.title) && n.body.includes('Comentário de GG: "ok"')));
 // check-in
 r = await m.post('/api/checkins', { mood: 3, load: 5, match: 'parcial', note: 'teste', note_shared: false }); t('check-in salvo', r.j.ok);
 // Cenário 6 — GG
@@ -124,4 +124,12 @@ t('categoria: "Dentista" = pessoal', calc.guessCategory('Dentista') === 'pessoal
   t('grade em lista: categorias (estudo, aula, CITi)', f(0, 480).category === 'estudo' && f(0, 600).category === 'aula' && f(0, 1200).category === 'citi' && f(4, 600).category === 'estudo');
   let ai = parseRoutine(txt, {}); t('assistente: mesma grade com categorias', ai.activities.length === 7 && ai.activities.some((x) => x.title === 'IP' && x.category === 'aula'));
   ai = parseRoutine('mude a categoria de IP para estudo', { proposal: ai.activities }); t('assistente: corrige categoria por conversa', ai.activities.filter((x) => x.title === 'IP').every((x) => x.category === 'estudo')); }
+// comentário de GG chega junto com a notificação
+{ const wkd = calc.todayISO(); await m.post('/api/incidents', { type: 'outro', start_date: wkd, end_date: wkd, impact_hours: 1, note: 'teste comentario' });
+  const inc = (await gg.get('/api/gg/incidents')).j.items.find((x) => x.note === 'teste comentario');
+  await gg.patch('/api/gg/incidents/' + inc.id, { comment: 'Pode descansar, vamos redistribuir.' });
+  let n = (await m.get('/api/notifications')).j.items[0]; t('comentário de GG gera notificação com o texto', /comentou/.test(n.title) && n.body.includes('vamos redistribuir'), JSON.stringify(n));
+  await gg.patch('/api/gg/incidents/' + inc.id, { status: 'acompanhado' });
+  n = (await m.get('/api/notifications')).j.items[0]; t('mudança de status leva junto o comentário', n.body.includes('vamos redistribuir'), JSON.stringify(n));
+  const mine = (await m.get('/api/member/state')).j.incidents.find((x) => x.id === inc.id); t('membro vê o comentário na comunicação', mine.comments[0].text.includes('redistribuir')); }
 console.log(`\n${pass} ok, ${fail} falhas`); server.close(); process.exit(fail ? 1 : 0);

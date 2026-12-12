@@ -499,7 +499,13 @@ R('PATCH', '/api/gg/incidents/:id', 'GG', ({ params, body, user }) => {
   if (body.status) { if (!ISTATUS[body.status]) throw bad('Status inválido.'); status = body.status; }
   if (body.comment) comments.push({ by: user.name, text: str(body.comment, 400, 'Comentário'), at: now(), kind: body.forward ? 'encaminhamento' : 'comentário' });
   q.run('UPDATE incidents SET status=?,comments=?,updated_at=? WHERE id=?', status, JSON.stringify(comments), now(), i.id);
-  if (status !== i.status) notify(i.user_id, 'imprevisto', 'Atualização da sua comunicação', ISTATUS[status], '#/disponibilidade');
+  // O membro é avisado tanto na mudança de status quanto em um comentário, com o texto de GG junto.
+  const newComment = body.comment ? comments.at(-1).text : null;
+  if (status !== i.status || newComment) {
+    const shown = newComment || comments.at(-1)?.text;
+    notify(i.user_id, 'imprevisto', newComment ? 'GG comentou sua comunicação' : 'Atualização da sua comunicação',
+      [status !== i.status ? ISTATUS[status] : null, shown ? `Comentário de GG: "${shown}"` : null].filter(Boolean).join('\n'), '#/disponibilidade/imprevistos');
+  }
   return ok();
 });
 R('GET', '/api/gg/alerts', 'GG', () => {

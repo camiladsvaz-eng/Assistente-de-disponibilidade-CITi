@@ -108,3 +108,4 @@ hr{border:0;border-top:1px solid var(--bd);margin:16px 0;width:100%}
 .offzone{position:absolute;left:0;right:0;background:rgba(0,0,0,.32);pointer-events:none;z-index:1}
 .cal .dc .ln{z-index:0}
 .heat .c.na{background:transparent}
+.menu .pop{max-height:70vh;overflow-y:auto}
